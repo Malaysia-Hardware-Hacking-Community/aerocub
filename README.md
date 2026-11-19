@@ -5,7 +5,7 @@
 Built for the Physical AI Hackathon Malaysia 2026. Aerocub explores three habitats, sits when it wants a rest, and reacts when you care for it.
 
 <p align="center">
-  <img src="docs/preview.gif" width="400" alt="Aerocub emulator showing the pet care buttons and their reactions">
+  <img src="docs/preview.gif" width="400" alt="Aerocub drinking a golden dewdrop and returning a beach ball in the emulator">
 </p>
 
 ## Run the emulator
@@ -28,8 +28,8 @@ Open [localhost:8080](http://127.0.0.1:8080/) to try the controls.
 
 | Control | What it does |
 | --- | --- |
-| **Care → Feed** | Gives the pet a snack and lowers hunger. |
-| **Care → Play** | Tosses a ball for the pet to chase. Catching it raises happiness and bond and uses energy. |
+| **Care → Feed** | Drops golden dew on the floor. The pet walks over to drink it and lowers its hunger. |
+| **Care → Play** | Starts a beach-ball rally. Tap the returned ball to send it back. Use **Care → Stop** to end the rally. |
 | **Care → Clean** | Washes the pet with bubbles and restores cleanliness. |
 | **Color** | Changes the pet to Aqua, Mint, Lilac, or Peach for the session. |
 | **Enclosure tabs** | Switch between Meadow, Lagoon, and Glasshouse. |

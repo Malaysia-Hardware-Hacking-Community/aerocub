@@ -5,7 +5,7 @@ The firmware boots into Meadow. Use the bottom tabs to switch between **Meadow**
 - Tap the pet to see a thought based on its mood or energy.
 - Tap open ground to send it there. Double-tap the same spot for a dash.
 - Tap **Color** and choose **Aqua**, **Mint**, **Lilac**, or **Peach**. The color follows the pet across enclosures for the session.
-- Open **Care** to feed the pet, toss a ball for it to chase, or clean it. The menu shows hunger, happiness, and cleanliness.
+- Open **Care** to drop golden dew, start a beach-ball rally, or clean the pet. Tap the ball when the pet rolls it back to you. The menu shows hunger, happiness, and cleanliness.
 - Let the pet explore on its own. It picks a spot on the floor, sits there for a few seconds, then stands up and resumes exploring.
 
 See the [board guide](../AGENTS.md) for revision and hardware details.
