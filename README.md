@@ -5,7 +5,7 @@
 Built for the Physical AI Hackathon Malaysia 2026. Aerocub explores three habitats, sits when it wants a rest, and reacts when you care for it. Ask it about its mood, needs, or habitat and it answers in a thought bubble.
 
 <p align="center">
-  <img src="docs/preview.gif" width="400" alt="Aerocub drinking a golden dewdrop and returning a beach ball in the emulator">
+  <img src="docs/preview.gif" width="400" alt="Aerocub scooping up golden dew, washing with bubbles, and returning a beach ball in the emulator">
 </p>
 
 Try it in the emulator or flash it to an ESP-Mosaico. The optional linked build lets two docked kits exchange greetings. [Board setup](docs/bring-up.md#build-and-flash) · [Docked visits](docs/bring-up.md#let-two-pets-visit)
@@ -19,13 +19,15 @@ From the repo root, build and launch the preview with your ROM and esp32sim path
 ```sh
 cd firmware
 idf.py --preview -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
-  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.sim.defaults' build
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.sim.defaults' build &&
 sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
   --web 8080 --web-dir /path/to/esp32sim/web \
   --mic-wav sim/where-are-you.wav
 ```
 
-[Open the local preview](http://127.0.0.1:8080/).
+[Open the local preview](http://127.0.0.1:8080/run.html).
+
+For a scripted self-test, stop the preview with **Ctrl+C** and run `sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf` from `firmware/`.
 
 ## Test the microphone
 
@@ -54,11 +56,13 @@ To test your own voice, point `--mic-wav` at a 16-bit PCM WAV recording. The emu
 
 ## Pet controls
 
+**Care** shows Fullness, happiness, and cleanliness. A new pet starts at **80 Fullness** and reaches **100** after its first feeding. Fullness falls by one point per minute as the pet gets hungry again.
+
 | Control | What it does |
 | --- | --- |
-| **Care → Feed** | Drops golden dew on the floor. The pet walks over to drink it and lowers its hunger. |
-| **Care → Play** | Starts a beach-ball rally. Tap the returned ball to send it back. Use **Care → Stop** to end the rally. |
-| **Care → Clean** | Washes the pet with bubbles and restores cleanliness. |
+| **Care → Feed** | Drops a bean-shaped golden dew. The pet walks over, scoops it up with both hands, and tilts it to sip. |
+| **Care → Play** | Starts a beach-ball rally. The pet turns toward the ball and nudges it back. Tap it when it returns, or use **Care → Stop** to end the rally. |
+| **Care → Clean** | Restores cleanliness as the pet scrubs and bubbles rise. |
 | **Color** | Changes the pet to Aqua, Mint, Lilac, or Peach for the session. |
 | **Enclosure tabs** | Switch between Meadow, Lagoon, and Glasshouse. |
 | **Floor or pet** | Tap the pet for a reaction, tap the floor to guide it, or double-tap the floor to dash. |

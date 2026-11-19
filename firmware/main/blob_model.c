@@ -351,12 +351,35 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
     }
 }
 
-static void arm(int side, float swing, float reach, float wave, float sway)
+static vec3_t scoop_target(int scoop)
 {
-    const float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
-    const float hang = 35.0f - 27.0f * reach - 46.0f * wave;
-    const float forward = 29.0f + 12.0f * reach + 1.2f * swing;
+    const float lift = render_max(0, scoop - BLOB_SCOOP_STEPS) / BLOB_SCOOP_STEPS;
+    return (vec3_t){16.0f, 10.0f + 28.0f * lift, 42.0f};
+}
+
+void blob_scoop_center(int scoop, int *x, int *y)
+{
+    vec3_t target = scoop_target(scoop);
+    target.x = 0;
+    target.y += 5.0f;
+    const vertex_t held = project(target, (vec3_t){0, 0, 1}, FACE);
+    *x = (int)(held.x - BLOB_WIDTH / 2);
+    *y = (int)(held.y - BLOB_FEET_Y);
+}
+
+static void arm(int side, float swing, float reach, float wave, float sway, int scoop)
+{
+    float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
+    float hang = 35.0f - 27.0f * reach - 46.0f * wave;
+    float forward = 29.0f + 12.0f * reach + 1.2f * swing;
     const float lift = 0.35f * fabsf(swing);
+    if (scoop) {
+        const vec3_t target = scoop_target(scoop);
+        const float grip = render_min(scoop, BLOB_SCOOP_STEPS) / BLOB_SCOOP_STEPS;
+        extension += (target.x - 36.0f - extension) * grip;
+        hang += (54.0f + lift - target.y - hang) * grip;
+        forward += (target.z + 8.0f - forward) * grip;
+    }
     vec3_t center = {0};
     for (int row = 0; row < ARM_RINGS; row++) {
         const float t = (float)row / (ARM_RINGS - 1);
@@ -433,8 +456,8 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face)
     bank_sin = sinf(roll);
     body_height_scale = 1.0f - (BLOB_SIT_DROP * sit + pose.squash) / 94.0f;
     oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
-    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0, 0);
-    arm(1, -pose.arm_swing, pose.reach / 12.0f, pose.wave / 12.0f, pose.wave_sway);
+    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0, 0, pose.scoop);
+    arm(1, -pose.arm_swing, pose.reach / 12.0f, pose.wave / 12.0f, pose.wave_sway, pose.scoop);
     shell();
     blob_face_render(face, NULL);
 }
