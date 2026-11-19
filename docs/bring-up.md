@@ -37,7 +37,7 @@ Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial de
 idf.py --preview -p PORT flash monitor
 ```
 
-After cold boot, check each enclosure, walking, petting, and autonomous sitting. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. Press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
 
 ## Emulate the board
 
@@ -55,7 +55,7 @@ idf.py --preview -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
 sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf
 ```
 
-The simulator uses the same 3D model, application, and BSP with an emulator-specific configuration and a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks rendering, both pet taps, autonomous walking and sitting, guided movement, enclosure selection, dashing, and gaze-gated waving. Open `build/sim/screen.png` for the capture or `build/sim/smoke.log` for the serial trace.
+The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, roaming, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
 
 For manual interaction, open [esp32sim in a browser](https://mikroverk.github.io/esp32sim/), configure an ESP-Mosaico machine, and select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and click the pet or the meadow.
 
@@ -63,11 +63,11 @@ If you have the [esp32sim source checkout](https://github.com/mikroverk/esp32sim
 
 ```sh
 sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
-  --web 8080 --web-dir /path/to/esp32sim/web
+  --web 8080 --web-dir /path/to/esp32sim/web --i2s-tone 0:900:0.25
 ```
 
-Use `sim/touch.txt` as a starting point for later tests. The emulator supports timed button presses, a scripted motion sequence, and microphone input from a WAV file. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
+Click **Enable audio** to hear playback, then press the emulated **AI button** to run the check. The command feeds a continuous test tone into the simulated mic. Use `--mic-wav /path/to/input.wav` in place of `--i2s-tone 0:900:0.25` to feed a recording. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
 
-The simulator-only UART0 input `+` is one fresh sample of direct gaze. Send fresh samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. On the board, the same gesture waits for a calibrated camera gaze estimator to call `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
+The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 
 The emulator models the board revision used by the [esp32sim Mosaico reference](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo). Check the physical board for its revision, boot behavior, and touch alignment before taking the firmware to the demo.

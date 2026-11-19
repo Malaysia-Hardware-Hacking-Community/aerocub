@@ -6,6 +6,7 @@
 
 #include "attention.h"
 #include "blob_model.h"
+#include "board_io.h"
 #include "bsp/esp_mosaico.h"
 #include "enclosure.h"
 #include "esp_log.h"
@@ -247,6 +248,8 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
     pose->bank = 2 * step / LV_TRIGO_SIN_MAX;
 }
 
+static bool select_enclosure(unsigned index);
+
 static void wander(lv_timer_t *timer)
 {
     (void)timer;
@@ -263,6 +266,15 @@ static void wander(lv_timer_t *timer)
 #endif
 
     const uint32_t now = lv_tick_get();
+    const unsigned buttons = board_io_take_presses();
+    if (buttons & BOARD_BOOT_PRESSED) {
+        ESP_LOGI(TAG, "button: BOOT");
+        select_enclosure((habitat.index + 1) % ENCLOSURE_COUNT);
+    }
+    if (buttons & BOARD_AI_PRESSED) {
+        ESP_LOGI(TAG, "button: AI");
+        show_thought("Checking my microphone.", now);
+    }
     bool wave_started, direct_gaze;
     const int wave = attention_wave(now, &wave_started, &direct_gaze);
     blob_pose_t pose = {0};
@@ -528,4 +540,5 @@ void app_main(void)
         ESP_LOGI(TAG, "%s", touch_ready ? "ready: enclosure touch enabled" : "ready: display only");
     }
     bsp_display_unlock();
+    board_io_start();
 }

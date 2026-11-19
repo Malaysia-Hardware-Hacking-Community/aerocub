@@ -12,4 +12,4 @@ build=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)/build/sim
 exec esp32sim-s31 --board mosaico --boot rom --rom "$rom" \
     --bootloader "$build/bootloader/bootloader.bin" \
     --ptable "$build/partition_table/partition-table.bin" \
-    --app "$build/aerocub.bin" --console uart0 --no-reboot --no-dump "$@"
+    --app "$build/aerocub.bin" --console uart0 --no-dump "$@"

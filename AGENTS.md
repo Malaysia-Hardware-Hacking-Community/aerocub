@@ -48,7 +48,7 @@ Sources: [Espressif user guide](https://docs.espressif.com/projects/esp-dev-kits
   idf.py --preview -p PORT monitor --no-reset   # attach without rebooting
   ```
   If the first flash fails: power off, hold BOOT, power on (ROM download mode). The board can also be flashed from the browser Firmware Update page.
-- Use the [esp32sim smoke test](docs/bring-up.md#emulate-the-board) for the shared BSP display and touch path. esp32sim models CoreBoard V1.2. Wokwi also offers a separate Mosaico board model.
+- Use the [esp32sim smoke test](docs/bring-up.md#emulate-the-board) for the shared BSP display, touch, buttons, motor, and audio. esp32sim models CoreBoard V1.2. Wokwi also offers a separate Mosaico board model.
 
 ## Likely software pieces
 

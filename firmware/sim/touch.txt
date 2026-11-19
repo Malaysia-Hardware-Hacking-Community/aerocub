@@ -22,3 +22,5 @@
 20.3 uart0 +
 20.5 uart0 +
 20.8 uart0 -
+21.2 press ai 180
+23.4 press boot 180
