@@ -122,6 +122,14 @@ jobs:
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py | tee build/sim/budgets.txt
 
+      - name: Verify speech reaches the pet's thought bubble
+        working-directory: firmware
+        run: |
+          python3 -m pip install --only-binary=:all: --no-deps -r ../server/voice-requirements.txt
+          sh sim/voice.sh "$AEROCUB_ROM"
+          . "$IDF_PATH/export.sh"
+          python sim/check_budgets.py --voice | tee build/sim/voice-budgets.txt
+
       - name: Upload emulator reports
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v6
@@ -133,4 +141,8 @@ jobs:
             firmware/build/sim/smoke.log
             firmware/build/sim/budgets.txt
             firmware/build/sim/screen.png
+            firmware/build/sim/voice.log
+            firmware/build/sim/voice-relay.log
+            firmware/build/sim/voice-screen.png
+            firmware/build/sim/voice-budgets.txt
           retention-days: 7
