@@ -1,4 +1,5 @@
 #include "blob_model.h"
+#include "render_math.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -7,6 +8,7 @@
 enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9 };
 
 typedef enum { GEL, SHELL, CHASSIS, FACE } material_t;
+typedef enum { OPEN_MESH, SOLID_MESH, SHELL_MESH } mesh_t;
 
 typedef struct {
     float x, y, z;
@@ -48,6 +50,8 @@ static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
 };
 
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
+// Each mesh finishes with the two rings before the renderer starts another.
+static vertex_t rings[2][SIDES];
 static uint32_t *frame;
 static float yaw_cos, yaw_sin, bank_cos, bank_sin;
 static float body_height_scale;
@@ -66,8 +70,8 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
     const float nx = normal.x * yaw_cos + normal.z * yaw_sin;
     const float nz = normal.z * yaw_cos - normal.x * yaw_sin;
     const float ny = normal.y;
-    const float light = fmaxf(0.0f, -0.39f * nx + 0.64f * ny + 0.66f * nz);
-    const float gloss = fmaxf(0.0f, -0.22f * nx + 0.42f * ny + 0.88f * nz);
+    const float light = render_max(0.0f, -0.39f * nx + 0.64f * ny + 0.66f * nz);
+    const float gloss = render_max(0.0f, -0.22f * nx + 0.42f * ny + 0.88f * nz);
     const float gloss4 = gloss * gloss * gloss * gloss;
     const float highlight = gloss4 * gloss4;
     const float rim = 1.0f - fabsf(nz);
@@ -80,13 +84,13 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
     };
 
     if (material == SHELL) {
-        const float pearl = fminf(1.0f, point.y / 65.0f);
-        const float glint = 98.0f * highlight + 25.0f * rim * rim * fmaxf(ny, 0.0f);
+        const float pearl = render_min(1.0f, point.y / 65.0f);
+        const float glint = 98.0f * highlight + 25.0f * rim * rim * render_max(ny, 0.0f);
         result.red = 30.0f + 101.0f * pearl + 40.0f * light + glint;
         result.green = 119.0f + 65.0f * pearl + 31.0f * light + glint * 0.47f;
         result.blue = 151.0f + 56.0f * pearl + 28.0f * light + glint * 0.33f;
-        const float frosting = fminf(1.0f, point.y / 50.0f);
-        result.alpha = fminf(255.0f, 128.0f + 127.0f * frosting + 48.0f * rim);
+        const float frosting = render_min(1.0f, point.y / 50.0f);
+        result.alpha = render_min(255.0f, 128.0f + 127.0f * frosting + 48.0f * rim);
     } else if (material == FACE) {
         result.red = 7;
         result.green = 36;
@@ -102,7 +106,7 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
     }
     if (material != FACE && color != BLOB_AQUA) {
         const vec3_t shift = color_shifts[color];
-        const float saturation = fmaxf(0.0f, result.blue - result.red);
+        const float saturation = render_max(0.0f, result.blue - result.red);
         result.red += shift.x * saturation;
         result.green += shift.y * saturation;
         result.blue += shift.z * saturation;
@@ -110,29 +114,31 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
     return result;
 }
 
-static void triangle(const vertex_t a, const vertex_t b, const vertex_t c, bool shell)
+static void triangle(const vertex_t a, const vertex_t b, const vertex_t c, mesh_t mesh)
 {
     const float abx = b.x - a.x;
     const float aby = b.y - a.y;
     const float acx = c.x - a.x;
     const float acy = c.y - a.y;
     const float area = abx * acy - aby * acx;
-    if ((shell && area > 0.0f) || fabsf(area) < 0.01f) {
+    if ((mesh != OPEN_MESH && area > 0.0f) || fabsf(area) < 0.01f) {
         return;
     }
 
-    const int left = (int)fmaxf(0.0f, fminf(a.x, fminf(b.x, c.x)));
-    const int right = (int)fminf(BLOB_WIDTH - 1, fmaxf(a.x, fmaxf(b.x, c.x)));
-    const int top = (int)fmaxf(0.0f, fminf(a.y, fminf(b.y, c.y)));
-    const int bottom = (int)fminf(BLOB_HEIGHT - 1, fmaxf(a.y, fmaxf(b.y, c.y)));
+    const int left = (int)render_max(0.0f, render_min(a.x, render_min(b.x, c.x)));
+    const int right = (int)render_min(BLOB_WIDTH - 1, render_max(a.x, render_max(b.x, c.x)));
+    const int top = (int)render_max(0.0f, render_min(a.y, render_min(b.y, c.y)));
+    const int bottom = (int)render_min(BLOB_HEIGHT - 1, render_max(a.y, render_max(b.y, c.y)));
     const float inverse = 1.0f / area;
+    const float first_dx = left + 0.5f - a.x;
+    const float dv = acy * inverse;
+    const float dw = -aby * inverse;
 
     for (int y = top; y <= bottom; y++) {
-        for (int x = left; x <= right; x++) {
-            const float dx = x + 0.5f - a.x;
-            const float dy = y + 0.5f - a.y;
-            const float v = (dx * acy - dy * acx) * inverse;
-            const float w = (abx * dy - aby * dx) * inverse;
+        const float dy = y + 0.5f - a.y;
+        float v = (first_dx * acy - dy * acx) * inverse;
+        float w = (abx * dy - aby * first_dx) * inverse;
+        for (int x = left; x <= right; x++, v += dv, w += dw) {
             const float u = 1.0f - v - w;
             if (u < 0.0f || v < 0.0f || w < 0.0f) {
                 continue;
@@ -143,12 +149,12 @@ static void triangle(const vertex_t a, const vertex_t b, const vertex_t c, bool 
                 continue;
             }
             depth_buffer[i] = depth;
-            uint32_t r = (uint32_t)fminf(255.0f, u * a.red + v * b.red + w * c.red);
-            uint32_t g = (uint32_t)fminf(255.0f, u * a.green + v * b.green + w * c.green);
-            uint32_t blue = (uint32_t)fminf(255.0f, u * a.blue + v * b.blue + w * c.blue);
+            uint32_t r = (uint32_t)render_min(255.0f, u * a.red + v * b.red + w * c.red);
+            uint32_t g = (uint32_t)render_min(255.0f, u * a.green + v * b.green + w * c.green);
+            uint32_t blue = (uint32_t)render_min(255.0f, u * a.blue + v * b.blue + w * c.blue);
             uint32_t alpha = 255;
-            if (shell) {
-                alpha = (uint32_t)fminf(255.0f, u * a.alpha + v * b.alpha + w * c.alpha);
+            if (mesh == SHELL_MESH) {
+                alpha = (uint32_t)render_min(255.0f, u * a.alpha + v * b.alpha + w * c.alpha);
                 const uint32_t under = frame[i];
                 if ((under >> 24) == 255) {
                     const uint32_t rest = 255 - alpha;
@@ -163,18 +169,17 @@ static void triangle(const vertex_t a, const vertex_t b, const vertex_t c, bool 
     }
 }
 
-static void join_rings(const vertex_t first[SIDES], const vertex_t second[SIDES], bool shell)
+static void join_rings(const vertex_t first[SIDES], const vertex_t second[SIDES], mesh_t mesh)
 {
     for (int i = 0; i < SIDES; i++) {
         const int next = (i + 1) % SIDES;
-        triangle(first[i], second[i], second[next], shell);
-        triangle(first[i], second[next], first[next], shell);
+        triangle(first[i], second[i], second[next], mesh);
+        triangle(first[i], second[next], first[next], mesh);
     }
 }
 
 static void oval(vec3_t center, vec3_t radius, material_t material)
 {
-    vertex_t rings[2][SIDES];
     for (int row = 0; row <= LATITUDES; row++) {
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
@@ -190,14 +195,13 @@ static void oval(vec3_t center, vec3_t radius, material_t material)
             }, normal, material);
         }
         if (row) {
-            join_rings(rings[(row - 1) % 2], ring, false);
+            join_rings(rings[(row - 1) % 2], ring, SOLID_MESH);
         }
     }
 }
 
 static void shell(void)
 {
-    vertex_t rings[2][SIDES];
     for (int row = 0; row < SHELL_RINGS; row++) {
         const shell_ring_t shape = shell_rings[row];
         const shell_ring_t below = shell_rings[row > 0 ? row - 1 : row];
@@ -211,7 +215,7 @@ static void shell(void)
                                        circle_z[i] * normalize}, SHELL);
         }
         if (row) {
-            join_rings(rings[(row - 1) % 2], ring, true);
+            join_rings(rings[(row - 1) % 2], ring, SHELL_MESH);
         }
     }
 }
@@ -239,14 +243,13 @@ static void face_oval(float x, float y, float width, float height)
     for (int i = 1; i <= SIDES; i++) {
         const int slot = i % SIDES;
         const vertex_t next = face_point(x + width * circle_x[slot], y + height * circle_z[slot]);
-        triangle(center, last, next, false);
+        triangle(center, last, next, OPEN_MESH);
         last = next;
     }
 }
 
 static void arm(int side, float swing, float reach, float wave)
 {
-    vertex_t rings[2][SIDES];
     const float extension = -1.0f + 37.0f * reach;
     const float hang = 35.0f - 28.0f * reach - 32.0f * wave;
     const float forward = 29.0f - 4.0f * reach;
@@ -276,7 +279,7 @@ static void arm(int side, float swing, float reach, float wave)
             }, normal, GEL);
         }
         if (row) {
-            join_rings(rings[(row - 1) % 2], ring, false);
+            join_rings(rings[(row - 1) % 2], ring, OPEN_MESH);
         }
     }
     oval(center, (vec3_t){7.5f, 9, 7}, GEL);
@@ -325,7 +328,7 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose)
     body_height_scale = seated_scale;
     oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
     arm(-1, pose.arm_swing, pose.reach / 12.0f, 0);
-    arm(1, -pose.arm_swing, fmaxf(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
+    arm(1, -pose.arm_swing, render_max(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
     shell();
     face_oval(-13, 68, 5.0f, 6.4f);
     face_oval(13, 66, 4.6f, 5.7f);

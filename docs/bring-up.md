@@ -33,6 +33,8 @@ idf.py --preview build
 
 The scene art uses the ESP-IDF large factory app layout. If you are reusing an older hardware `sdkconfig`, choose **Single factory app (large)** under **Partition Table** in `idf.py --preview menuconfig` before building. The full flash command below writes the updated partition table.
 
+New configurations use ESP-IDF's **Optimize for performance (-O2)** level. If you reuse a hardware or simulator `sdkconfig`, select it under **Compiler options → Optimization Level** in that build's menuconfig.
+
 Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial device, such as the `/dev/cu.usbmodem…` entry on macOS.
 
 ```sh
@@ -73,3 +75,15 @@ The local runner shows the Mosaico's rounded-square display. Click **Enable audi
 The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 
 The emulator models the board revision used by the [esp32sim Mosaico reference](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo). Check the physical board for its revision, boot behavior, and touch alignment before taking the firmware to the demo.
+
+## Emulator latency
+
+In esp32sim v0.4.0, 24 Care menu toggles measured the time from touch release to the first frame showing the change. The emulator clock advances in 20 ms steps in this test. The local WebSocket measurement includes the time the emulator takes to produce and deliver the frame.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Emulated touch-to-display, p95 | 80 ms | 60 ms |
+| Local WebSocket, p95 | 608 ms | 346 ms |
+| Profiled instructions over 13 emulated seconds | 1.69 billion | 997 million |
+
+The performance build leaves 22% of the app partition free. Touch and display timing on the physical board still needs measurement.

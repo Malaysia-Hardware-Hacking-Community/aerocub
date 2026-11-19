@@ -45,6 +45,10 @@ enum {
     CARE_MS = 1100,
     NEEDS_MINUTE_MS = 60000,
     WASH_BUBBLES = 3,
+    DISPLAY_REFRESH_MS = 16,
+    TOUCH_POLL_MS = 12,
+    COMPACT_BLOB_WIDTH = 120,
+    COMPACT_BLOB_OFFSET = (BLOB_WIDTH - COMPACT_BLOB_WIDTH) / 2,
 };
 
 typedef enum {
@@ -61,7 +65,8 @@ typedef enum {
     BALL_READY,
 } ball_phase_t;
 
-static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t blob_pixels[BLOB_WIDTH * BLOB_HEIGHT];
+// LVGL requires a full final stride after the cropped image's starting offset.
+static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t blob_pixels[BLOB_WIDTH * BLOB_HEIGHT + COMPACT_BLOB_OFFSET];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t ball_pixels[BEACH_BALL_SIZE * BEACH_BALL_SIZE];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t dew_pixels[DEW_WIDTH * DEW_HEIGHT];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint8_t shadow_pixels[SHADOW_W * SHADOW_H];
@@ -71,8 +76,18 @@ static const lv_image_dsc_t blob_image = {
         .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
         .w = BLOB_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_WIDTH * 4,
     },
-    .data_size = sizeof(blob_pixels),
+    .data_size = BLOB_WIDTH * BLOB_HEIGHT * sizeof(*blob_pixels),
     .data = (const uint8_t *)blob_pixels,
+};
+
+// Keep the same raster stride while skipping transparent columns around the normal pose.
+static const lv_image_dsc_t compact_blob_image = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+        .w = COMPACT_BLOB_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_WIDTH * 4,
+    },
+    .data_size = sizeof(blob_pixels) - COMPACT_BLOB_OFFSET * sizeof(*blob_pixels),
+    .data = (const uint8_t *)(blob_pixels + COMPACT_BLOB_OFFSET),
 };
 
 static const lv_image_dsc_t shadow_image = {
@@ -176,11 +191,16 @@ static void show_thought(const char *text, uint32_t now)
 static void draw_pet(blob_pose_t pose)
 {
     pose.color = appearance.color;
+    const lv_image_dsc_t *sprite = pose.reach || pose.wave ? &blob_image : &compact_blob_image;
+    if (lv_image_get_src(pet.image) != sprite) {
+        lv_image_set_src(pet.image, sprite);
+        lv_image_set_pivot(pet.image, sprite->header.w / 2, BLOB_FEET_Y);
+    }
     pet.scale = scale_at(pet.position.y);
     lv_image_set_scale(pet.shadow, pet.scale);
     lv_obj_set_pos(pet.shadow, pet.position.x - SHADOW_W / 2 + 2,
                    pet.position.y - SHADOW_H / 2);
-    lv_obj_set_pos(pet.image, pet.position.x - BLOB_WIDTH / 2, pet.position.y - BLOB_FEET_Y);
+    lv_obj_set_pos(pet.image, pet.position.x - sprite->header.w / 2, pet.position.y - BLOB_FEET_Y);
     lv_image_set_scale(pet.image, pet.scale);
     if (!pet.pose_drawn || memcmp(&pet.pose, &pose, sizeof(pose)) != 0) {
         blob_model_render(blob_pixels, pose);
@@ -1025,18 +1045,18 @@ void app_main(void)
 #endif
 
     lv_obj_t *screen = lv_display_get_screen_active(display);
+    lv_timer_set_period(lv_display_get_refr_timer(display), DISPLAY_REFRESH_MS);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     habitat.scene = lv_image_create(screen);
-    const bool touch_ready = bsp_display_get_input_dev() != NULL;
-    if (touch_ready) {
+    lv_indev_t *touch = bsp_display_get_input_dev();
+    if (touch) {
+        lv_timer_set_period(lv_indev_get_read_timer(touch), TOUCH_POLL_MS);
         lv_obj_add_flag(habitat.scene, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(habitat.scene, habitat_tapped, LV_EVENT_CLICKED, NULL);
     }
 
     pet.shadow = make_ground_shadow(screen);
     pet.image = lv_image_create(screen);
-    lv_image_set_src(pet.image, &blob_image);
-    lv_image_set_pivot(pet.image, BLOB_WIDTH / 2, BLOB_FEET_Y);
     lv_obj_remove_flag(pet.image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     make_controls(screen);
@@ -1045,7 +1065,7 @@ void app_main(void)
     make_care_menu(screen);
     if (select_enclosure(0)) {
         lv_timer_create(wander, 33, NULL);
-        ESP_LOGI(TAG, "%s", touch_ready ? "ready: enclosure touch enabled" : "ready: display only");
+        ESP_LOGI(TAG, "%s", touch ? "ready: enclosure touch enabled" : "ready: display only");
     }
     bsp_display_unlock();
     board_io_start();

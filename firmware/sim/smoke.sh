@@ -73,7 +73,7 @@ ball ready 261,346' ] ||
     ! grep -Fq 'aerocub_io: audio: speaker playback' "$log" ||
     ! grep -Fq '[emu] mosaico: motor off, 1 starts,' "$log" ||
     ! grep -Eq '^\[emu\] mosaico: CO5300 [1-9][0-9]* RAMWR, [1-9][0-9]* pixels;' "$log" ||
-    grep -Eq 'Draw bitmap failed|Guru Meditation Error' "$log" ||
+    grep -Eq 'Draw bitmap failed|Guru Meditation Error|stack overflow' "$log" ||
     ! grep -Fxq "[emu] wrote $build/screen.png" "$log" ||
     [ ! -s "$build/screen.png" ]; then
     cat "$log" >&2
