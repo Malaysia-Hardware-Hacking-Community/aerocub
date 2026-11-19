@@ -45,7 +45,24 @@ After cold boot, check each enclosure, walking, petting, and autonomous sitting.
 
 ## Talk to the pet
 
-The board captures speech while you hold **AI**, up to four seconds. A computer connected by USB recognizes English speech with PocketSphinx and returns the question's topic. The pet answers in its existing thought bubble using its current state. The relay processes audio locally and discards each clip.
+The board captures speech while you hold **AI**, up to four seconds. The pet answers in its thought bubble using its current state. Hold **AI** while saying “How are you?”, “Are you hungry?”, “What do you need?”, “Do you want to play?”, “Are you tired?”, “Are you clean?”, or “Where are you?”. Release it to see the reply.
+
+### Recognize commands on the board
+
+Build the optional ESP-SR configuration and flash it with ESP-IDF. The full flash writes the partition table and the MultiNet7 model image. Run these commands from `firmware/` with the toolchain active.
+
+```sh
+idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON build
+idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON -p PORT flash monitor
+```
+
+Wait for `Offline voice ready` before pressing **AI**. With the USB relay stopped, switch to Lagoon and ask “Where are you?” to check that the reply follows the current enclosure. The device reports minimum free internal RAM and PSRAM, plus audio-task stack headroom, after each turn. A connected USB voice relay takes priority while it is running.
+
+This build reserves 2.5 MiB for the app and 3 MiB for the model image. The pinned esp32sim release runs the USB relay tests in CI. Testing the complete offline path through the microphone, recognizer, and LCD requires a physical board. [ESP-SR model loading](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s31/flash_model/README.html)
+
+### Use the USB voice relay
+
+A computer connected by USB can recognize English speech with PocketSphinx and return the question’s topic. The relay processes audio locally and discards each clip.
 
 From the repository root, install the relay in a Python 3.12 environment and start it with the same USB device used to flash the board. Close the serial monitor before starting the relay.
 
@@ -57,8 +74,6 @@ python server/voice.py --serial PORT
 ```
 
 If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
-
-Hold **AI** while saying “How are you?”, “Are you hungry?”, “What do you need?”, “Do you want to play?”, “Are you tired?”, “Are you clean?”, or “Where are you?”. Release it to see the reply.
 
 ## Emulate the board
 

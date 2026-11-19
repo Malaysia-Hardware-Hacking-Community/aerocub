@@ -15,12 +15,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#if AEROCUB_LOCAL_VOICE
+#include "speech.h"
+#endif
+
 enum {
     AUDIO_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 4,
     AUDIO_SAMPLES = AUDIO_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
     VOICE_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 50,
     VOICE_PACKET_BYTES = 3 + VOICE_FRAMES / 3 * 4,
     VOICE_MAX_PACKETS = 200,
+    VOICE_INPUTS_PER_SAMPLE = 6,
     VOICE_LEASE_MS = 4000,
     VOICE_REPLY_MS = 5000,
 };
@@ -30,6 +35,15 @@ static atomic_uint presses;
 static atomic_bool ai_held, audio_busy;
 static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
+
+#if AEROCUB_LOCAL_VOICE
+static atomic_uint local_reply;
+
+char board_voice_take_local_reply(void)
+{
+    return atomic_exchange(&local_reply, 0);
+}
+#endif
 
 static bool before_deadline(uint32_t deadline)
 {
@@ -89,6 +103,23 @@ static bool voice_write(const char *data, size_t length)
     return write(STDOUT_FILENO, data, length) == (ssize_t)length;
 }
 
+static esp_codec_dev_handle_t open_voice_mic(void)
+{
+    esp_codec_dev_sample_info_t format = {
+        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
+        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
+    return mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK ? mic : NULL;
+}
+
+static inline int16_t voice_sample(const int16_t *frame)
+{
+    // Average three stereo input frames per mono sample at 16 kHz.
+    return (frame[0] + frame[1] + frame[2] + frame[3] + frame[4] + frame[5]) / VOICE_INPUTS_PER_SAMPLE;
+}
+
 static bool capture_voice(int16_t *clip, char *packet)
 {
     static uint32_t turn;
@@ -96,13 +127,8 @@ static bool capture_voice(int16_t *clip, char *packet)
     if (!++turn) {
         ++turn;
     }
-    esp_codec_dev_sample_info_t format = {
-        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
-        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
-        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
-    };
-    esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
-    if (!mic || esp_codec_dev_open(mic, &format) != ESP_CODEC_DEV_OK) {
+    esp_codec_dev_handle_t mic = open_voice_mic();
+    if (!mic) {
         return false;
     }
     char begin[12];
@@ -118,10 +144,9 @@ static bool capture_voice(int16_t *clip, char *packet)
             break;
         }
         char *dst = packet + 2;
-        // Average three stereo frames to send 16 kHz mono PCM.
-        for (unsigned frame = 0; frame < VOICE_FRAMES * 2; frame += 6) {
-            const uint16_t sample = (clip[frame] + clip[frame + 1] + clip[frame + 2] +
-                                     clip[frame + 3] + clip[frame + 4] + clip[frame + 5]) / 6;
+        for (unsigned frame = 0; frame < VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS;
+             frame += VOICE_INPUTS_PER_SAMPLE) {
+            const uint16_t sample = voice_sample(clip + frame);
             *dst++ = hex[(sample >> 4) & 15];
             *dst++ = hex[sample & 15];
             *dst++ = hex[sample >> 12];
@@ -142,6 +167,43 @@ static bool capture_voice(int16_t *clip, char *packet)
     voice_write("@X\n", 3);
     return false;
 }
+
+#if AEROCUB_LOCAL_VOICE
+static char capture_local_voice(int16_t *clip, int samples)
+{
+    esp_codec_dev_handle_t mic = open_voice_mic();
+    if (!mic) {
+        return 0;
+    }
+    speech_reset();
+    atomic_fetch_or(&presses, BOARD_VOICE_LISTENING);
+    const int bytes = samples * VOICE_INPUTS_PER_SAMPLE * sizeof(*clip);
+    const int frames = VOICE_FRAMES / 3 * VOICE_MAX_PACKETS / samples;
+    char intent = 0;
+    for (int i = 0; i < frames && (!i || atomic_load(&ai_held)); i++) {
+        if (esp_codec_dev_read(mic, clip, bytes) != ESP_CODEC_DEV_OK) {
+            esp_codec_dev_close(mic);
+            return 0;
+        }
+        if (!intent) {
+            for (int s = 0; s < samples; s++) {
+                clip[s] = voice_sample(clip + s * VOICE_INPUTS_PER_SAMPLE);
+            }
+            intent = speech_detect(clip);
+        }
+    }
+    esp_codec_dev_close(mic);
+    if (!intent) {
+        atomic_fetch_or(&presses, BOARD_VOICE_THINKING);
+        // Give the decoder up to 300 ms of trailing silence after button release.
+        memset(clip, 0, samples * sizeof(*clip));
+        for (int s = samples; s <= 4800 && !intent; s += samples) {
+            intent = speech_detect(clip);
+        }
+    }
+    return intent ? intent : 'U';
+}
+#endif
 
 static void check_audio(int16_t *clip, int bytes)
 {
@@ -202,6 +264,9 @@ static void audio_worker(void *context)
     (void)context;
     int16_t *clip = NULL;
     const int bytes = AUDIO_SAMPLES * sizeof(*clip);
+#if AEROCUB_LOCAL_VOICE
+    const int local_samples = speech_init(AUDIO_SAMPLES / VOICE_INPUTS_PER_SAMPLE);
+#endif
 
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -219,6 +284,19 @@ static void audio_worker(void *context)
             if (!capture_voice(clip, (char *)clip + bytes)) {
                 atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
             }
+#if AEROCUB_LOCAL_VOICE
+        } else if (local_samples) {
+            const char intent = capture_local_voice(clip, local_samples);
+            if (intent) {
+                atomic_store(&local_reply, intent);
+            } else {
+                atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
+            }
+            ESP_LOGI(TAG, "Offline voice headroom: internal=%zu psram=%zu audio_stack=%u",
+                     heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
         } else {
             atomic_fetch_or(&presses, BOARD_AI_PRESSED);
             check_audio(clip, bytes);
@@ -236,6 +314,11 @@ static void button_pressed(void *button, void *context)
     const unsigned key = (uintptr_t)context;
     if (key == BOARD_AI_PRESSED) {
         atomic_store(&ai_held, true);
+#if AEROCUB_LOCAL_VOICE
+        if (atomic_load(&local_reply)) {
+            return;
+        }
+#endif
         if (audio_task && !atomic_load(&waiting_turn) && !atomic_exchange(&audio_busy, true)) {
             xTaskNotifyGive(audio_task);
         }
@@ -253,7 +336,14 @@ static void ai_released(void *button, void *context)
 
 void board_io_start(void)
 {
-    if (xTaskCreate(audio_worker, "aerocub_audio", 4096, NULL, 4, &audio_task) != pdPASS) {
+#if AEROCUB_LOCAL_VOICE
+    // ESP32-S31 executes ESP-SR's SIMD instructions on core 1.
+    const BaseType_t started = xTaskCreatePinnedToCore(audio_worker, "aerocub_audio", 8192,
+                                                       NULL, 4, &audio_task, 1);
+#else
+    const BaseType_t started = xTaskCreate(audio_worker, "aerocub_audio", 4096, NULL, 4, &audio_task);
+#endif
+    if (started != pdPASS) {
         ESP_LOGW(TAG, "Audio check task unavailable");
     }
 

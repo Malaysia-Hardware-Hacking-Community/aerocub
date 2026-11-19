@@ -620,6 +620,12 @@ static void wander(lv_timer_t *timer)
     if (board_voice_timed_out()) {
         answer_voice('O', now);
     }
+#if AEROCUB_LOCAL_VOICE
+    const char local_intent = board_voice_take_local_reply();
+    if (local_intent) {
+        answer_voice(local_intent, now);
+    }
+#endif
     advance_needs(now);
     bool wave_started, direct_gaze;
     const int wave = attention_wave(now, &wave_started, &direct_gaze);
