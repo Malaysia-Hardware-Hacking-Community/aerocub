@@ -54,23 +54,21 @@ void beach_ball_render(uint32_t *pixels, int angle)
 void dew_render(uint32_t *pixels)
 {
     for (int y = 0; y < DEW_HEIGHT; y++) {
-        const float height = 1.0f - (y + 0.5f) / DEW_HEIGHT;
-        const float half_width = 40.0f * sqrtf(height) * (1.0f - height);
-        const float ny = (height - 0.34f) * 1.45f;
-        const float horizontal = sqrtf(1.0f - ny * ny);
+        const float dy = DEW_HEIGHT / 2.0f - y - 0.5f;
         for (int x = 0; x < DEW_WIDTH; x++, pixels++) {
-            const float offset = x + 0.5f - DEW_WIDTH / 2.0f;
-            if (fabsf(offset) >= half_width) {
+            const float dx = x + 0.5f - DEW_WIDTH / 2.0f;
+            const float nx = (0.998f * dx + 0.06f * dy) / 15.5f;
+            const float bend = 0.97f * nx * nx - 0.2f;
+            const float ny = ((0.998f * dy - 0.06f * dx) / 9.5f - bend) / (1.0f + 0.15f * nx);
+            const float depth = 1.0f - nx * nx - ny * ny;
+            if (depth <= 0) {
                 *pixels = 0;
                 continue;
             }
-            const float profile = offset / half_width;
-            const float nx = horizontal * profile;
-            const float nz = horizontal * sqrtf(1.0f - profile * profile);
-            const uint32_t green = 146.0f + 80.0f * height;
-            const uint32_t blue = 15.0f + 70.0f * height;
-            const uint32_t gold = 0xFF0000 | (green << 8) | blue;
-            *pixels = shade(gold, nx, ny, nz, 1.0f, half_width - fabsf(offset));
+            const float nz = sqrtf(depth);
+            const uint32_t green = 161.0f + 42.0f * ny + 24.0f * (1.0f - nz);
+            const uint32_t blue = 26.0f + 19.0f * ny + 17.0f * (1.0f - nz);
+            *pixels = shade(0xFF0000 | (green << 8) | blue, nx, ny, nz, 1.0f, depth * 5.0f);
         }
     }
 }

@@ -49,6 +49,11 @@ enum {
     PET_REACTION_MS = 520,
     REST_MS = 3500,
     CARE_MS = 1100,
+    BALL_CONTACT_MS = 100,
+    DEW_REACH_MS = 150,
+    DEW_GRASP_MS = 380,
+    DEW_SIP_MS = 640,
+    DEW_FINISH_MS = 900,
     NEEDS_MINUTE_MS = 60000,
     WASH_BUBBLES = 3,
     DISPLAY_REFRESH_MS = 12,
@@ -351,7 +356,12 @@ static void advance_ball(uint32_t now)
     if (care.action != CARE_PLAY || (play.phase != BALL_OUTBOUND && play.phase != BALL_RETURNING)) {
         return;
     }
-    const uint32_t elapsed = LV_MIN(now - play.roll_start, play.roll_ms);
+    const uint32_t hold = play.phase == BALL_RETURNING ? BALL_CONTACT_MS : 0;
+    const uint32_t age = now - play.roll_start;
+    if (age < hold) {
+        return;
+    }
+    const uint32_t elapsed = LV_MIN(age - hold, play.roll_ms);
     const int phase = elapsed * PROGRESS_MAX / play.roll_ms;
     const int remaining = PROGRESS_MAX - phase;
     const int progress = PROGRESS_MAX - remaining * remaining / PROGRESS_MAX;
@@ -399,8 +409,8 @@ static void end_care(void)
 
 static void show_care_status(void)
 {
-    lv_label_set_text_fmt(care.status, "Hunger %d    Happy %d    Clean %d",
-                          care.hunger, care.happiness, care.cleanliness);
+    lv_label_set_text_fmt(care.status, "Fullness %d    Happy %d    Clean %d",
+                          100 - care.hunger, care.happiness, care.cleanliness);
     lv_label_set_text_static(care.play_label, care.action == CARE_PLAY ? "Stop" : "Play");
 }
 
@@ -528,6 +538,15 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
     pet.position.x = pet.origin.x + (pet.target.x - pet.origin.x) * eased / PROGRESS_MAX;
     pet.position.y = pet.origin.y + (pet.target.y - pet.origin.y) * eased / PROGRESS_MAX;
     pose->yaw = pet.heading;
+    if (care.action == CARE_FEED) {
+        const int remaining = LV_MIN(pet.travel_ms - elapsed, 220);
+        pose->yaw = pet.heading * remaining / 220;
+    } else if (care.action == CARE_PLAY && play.phase == BALL_CHASING) {
+        const int toward_ball = play.position.x > pet.target.x ? 90 : -90;
+        const int turn = (toward_ball - pet.heading + 540) % 360 - 180;
+        const int remaining = LV_MIN(pet.travel_ms - elapsed, 220);
+        pose->yaw = pet.heading + turn * (220 - remaining) / 220;
+    }
 
     const int travelled = pet.distance * eased / PROGRESS_MAX;
     place_feet(pose, travelled);
@@ -543,14 +562,61 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
 
 static bool select_enclosure(unsigned index);
 
+static int care_progress(int age, int duration)
+{
+    const int t = LV_CLAMP(0, age, duration) * PROGRESS_MAX / duration;
+    return t * t / PROGRESS_MAX * (3 * PROGRESS_MAX - 2 * t) / PROGRESS_MAX;
+}
+
+static void draw_dew(int scoop, uint32_t now)
+{
+    const int age = now - care.started;
+    const bool approaching = pet.travel_ms != 0;
+    if (!approaching && age >= DEW_FINISH_MS) {
+        lv_obj_add_flag(care.food, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    int scale = scale_at(care.dew.y);
+    const int fall = approaching ? LV_MIN(age, 200) : 200;
+    int x = care.dew.x;
+    int y = care.dew.y - DEW_FLOOR_OFFSET * scale / LV_SCALE_NONE - 22 * (40000 - fall * fall) / 40000;
+    int tilt = 0;
+    int shadow = scale * 2 / 5;
+    if (scoop) {
+        int palm_x, palm_y;
+        blob_scoop_center(scoop, &palm_x, &palm_y);
+        const int grip = care_progress(age - (DEW_GRASP_MS - 90), 90);
+        x += (pet.position.x + palm_x * pet.scale / LV_SCALE_NONE - x) * grip / PROGRESS_MAX;
+        y += (pet.position.y + palm_y * pet.scale / LV_SCALE_NONE - y) * grip / PROGRESS_MAX;
+        const int sip = care_progress(age - DEW_SIP_MS, DEW_FINISH_MS - DEW_SIP_MS);
+        const int lift = LV_MAX(0, scoop - BLOB_SCOOP_STEPS);
+        y -= 6 * sip / PROGRESS_MAX;
+        scale = LV_MAX(1, scale * (PROGRESS_MAX - sip) / PROGRESS_MAX);
+        tilt = -17 * lift;
+        shadow = shadow * (BLOB_SCOOP_STEPS - lift) / BLOB_SCOOP_STEPS;
+    }
+    lv_image_set_rotation(care.food, tilt);
+    lv_image_set_scale(care.food, scale);
+    lv_obj_set_pos(care.food, x - DEW_WIDTH / 2, y - DEW_HEIGHT / 2);
+    if (shadow) {
+        draw_prop_shadow(care.dew, shadow);
+    }
+    lv_obj_set_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN, !shadow);
+}
+
 static void animate_care(blob_pose_t *pose, uint32_t now)
 {
     const uint32_t age = now - care.started;
     if (care.action == CARE_PLAY) {
         const uint32_t nudge = now - play.roll_start;
-        if (play.phase == BALL_RETURNING && nudge < 220) {
-            pose->yaw = pet.heading;
-            pose->reach = lv_trigo_sin(nudge * 180 / 220) * 6 / LV_TRIGO_SIN_MAX;
+        if (play.phase == BALL_RETURNING && nudge < BALL_CONTACT_MS + 150) {
+            pose->yaw = play.from.x > pet.position.x ? 90 : -90;
+            const int stroke = nudge < BALL_CONTACT_MS ? care_progress(nudge, BALL_CONTACT_MS) :
+                               PROGRESS_MAX - care_progress(nudge - BALL_CONTACT_MS, 150);
+            pose->reach = 6 * stroke / PROGRESS_MAX;
+            pose->squash = 3 * stroke / PROGRESS_MAX;
         }
         return;
     }
@@ -566,20 +632,14 @@ static void animate_care(blob_pose_t *pose, uint32_t now)
             }
             return;
         }
-        const int base_scale = scale_at(care.dew.y);
-        const int sip = drinking ? LV_MAX(0, (int)age - 230) : 0;
-        const int scale = LV_MAX(12, base_scale * (CARE_MS - 230 - sip) / (CARE_MS - 230));
-        const int fall = LV_MIN(200, (int)age);
-        const int pickup = drinking ? LV_MIN(230, (int)age) : 0;
-        const int lift = drinking ? 30 * pickup * (460 - pickup) / (230 * 230) :
-                         23 * (40000 - fall * fall) / 40000;
-        const int hand_x = (pet.position.x - care.dew.x) * pickup / 690;
-        lv_obj_set_pos(care.food, care.dew.x + hand_x - DEW_WIDTH / 2, care.dew.y - DEW_HEIGHT - lift);
-        lv_image_set_scale(care.food, scale);
-        draw_prop_shadow(care.dew, scale * 2 / 5);
         if (drinking) {
-            pose->yaw = pet.heading * 2 / 3;
-            pose->reach = LV_MIN(5 * pickup / 230, 5 * (CARE_MS - (int)age) / 180);
+            const int grasp = care_progress((int)age - DEW_REACH_MS, DEW_GRASP_MS - DEW_REACH_MS);
+            const int lift = care_progress((int)age - DEW_GRASP_MS, DEW_SIP_MS - DEW_GRASP_MS);
+            const int release = care_progress((int)age - DEW_FINISH_MS, CARE_MS - DEW_FINISH_MS);
+            pose->scoop = BLOB_SCOOP_STEPS * (grasp + lift) * (PROGRESS_MAX - release) /
+                          (PROGRESS_MAX * PROGRESS_MAX);
+            pose->squash = (7 * (grasp - lift) + 3 * lift) * (PROGRESS_MAX - release) /
+                           (PROGRESS_MAX * PROGRESS_MAX);
         }
         return;
     }
@@ -589,12 +649,18 @@ static void animate_care(blob_pose_t *pose, uint32_t now)
             return;
         }
         pose->yaw = 0;
-        pose->bank = lv_trigo_sin(age * 540 / CARE_MS) * 4 / LV_TRIGO_SIN_MAX;
+        const int ease = LV_MIN(care_progress(age, 210), PROGRESS_MAX - care_progress((int)age - 790, 310));
+        const int scrub = lv_trigo_sin(age * 720 / CARE_MS);
+        pose->bank = 4 * scrub * ease / (LV_TRIGO_SIN_MAX * PROGRESS_MAX);
+        pose->scoop = (15 + 3 * scrub / LV_TRIGO_SIN_MAX) * ease / PROGRESS_MAX;
         for (int i = 0; i < WASH_BUBBLES; i++) {
-            const int rise = ((int)age + i * 260) % CARE_MS;
-            lv_obj_set_pos(care.bubbles[i], pet.position.x + (i - 1) * 38,
-                           pet.position.y - 17 - rise / 13);
-            lv_obj_set_style_opa(care.bubbles[i], 255 - rise * 150 / CARE_MS, 0);
+            const int rise = (int)age - (70 + i * 165);
+            if (rise >= 0) {
+                lv_obj_set_pos(care.bubbles[i], pet.position.x + (i - 1) * (24 + rise / 48) - 6,
+                               pet.position.y - 30 - rise / 15);
+                lv_obj_set_style_opa(care.bubbles[i], LV_MIN(240, 3 * LV_MIN(rise, CARE_MS - (int)age)), 0);
+                lv_obj_remove_flag(care.bubbles[i], LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
 }
@@ -616,11 +682,13 @@ static blob_face_t expression_at(const blob_pose_t *pose, uint32_t now, bool dir
     }
     if (pose->wave || care.action == CARE_CLEAN || (care.action == CARE_PLAY && play.phase == BALL_READY)) {
         face.expression = BLOB_SMILING;
-    } else if (care.action == CARE_FEED && !pet.travel_ms) {
+    } else if (care.action == CARE_FEED) {
         const uint32_t sip = now - care.started;
-        face.expression = BLOB_SMILING;
-        if (sip > 220) {
-            face.mouth = 2 + 3 * lv_trigo_sin((sip % 390) * 180 / 390) / LV_TRIGO_SIN_MAX;
+        face.expression = pet.travel_ms || sip < DEW_SIP_MS ? BLOB_ALERT : BLOB_SMILING;
+        if (!pet.travel_ms && sip >= DEW_SIP_MS && sip < DEW_FINISH_MS) {
+            face.mouth = 3;
+            face.blink = LV_MAX(face.blink, 5 * lv_trigo_sin((sip - DEW_SIP_MS) * 180 /
+                                                           (DEW_FINISH_MS - DEW_SIP_MS)) / LV_TRIGO_SIN_MAX);
         }
     } else if (care.action == CARE_PLAY || (pet.voice_active && now - pet.bubble_start < VOICE_THOUGHT_MS)) {
         face.expression = BLOB_ALERT;
@@ -802,8 +870,7 @@ static void wander(lv_timer_t *timer)
             pose.squash = LV_MAX(pose.squash, (pet.happy ? 3 : 1) * ease / LV_TRIGO_SIN_MAX);
         }
     }
-    const bool drinking = care.action == CARE_FEED && pet.travel_ms == 0;
-    const int desired_sit = pet.resting || drinking ? BLOB_SIT_MAX : 0;
+    const int desired_sit = pet.resting ? BLOB_SIT_MAX : 0;
     pet.sit += LV_CLAMP(-1, desired_sit - pet.sit, 1);
     pose.sit = pet.sit;
     if (pet.resting) {
@@ -818,6 +885,9 @@ static void wander(lv_timer_t *timer)
     const int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
     pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
     draw_pet(pose, expression_at(&pose, now, direct_gaze));
+    if (care.action == CARE_FEED) {
+        draw_dew(pose.scoop, now);
+    }
 }
 
 static void pet_tapped(void)
@@ -1155,16 +1225,12 @@ static void choose_care(lv_event_t *event)
         const int side = pet.position.x < ENCLOSURE_PIXELS / 2 ? 1 : -1;
         const lv_point_t drop = {pet.position.x + side * 64, pet.position.y + 12};
         care.dew = enclosure_ground(current_enclosure(), drop);
-        set_destination((lv_point_t){care.dew.x - side * 13, care.dew.y + 3}, "feed", false, false);
-        animate_care(&(blob_pose_t){0}, now);
+        set_destination((lv_point_t){care.dew.x, care.dew.y - 3}, "feed", false, false);
+        draw_dew(0, now);
         lv_obj_remove_flag(care.food, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
         show_thought("A golden drop!", now);
     } else {
         care.cleanliness = 100;
-        for (int i = 0; i < WASH_BUBBLES; i++) {
-            lv_obj_remove_flag(care.bubbles[i], LV_OBJ_FLAG_HIDDEN);
-        }
         show_thought("Fresh and clean!", now);
         report_care("clean");
     }
@@ -1206,6 +1272,7 @@ static void make_care_menu(lv_obj_t *screen)
     lv_obj_add_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
     dew_render(dew_pixels);
     care.food = care_image(screen, &dew_image);
+    lv_image_set_pivot(care.food, DEW_WIDTH / 2, DEW_HEIGHT / 2);
     play.image = care_image(screen, &ball_image);
     for (int i = 0; i < WASH_BUBBLES; i++) {
         care.bubbles[i] = care_prop(screen, 0xF0FFFF, 0x76CFE3, 10 + 3 * i);

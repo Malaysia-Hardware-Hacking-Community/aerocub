@@ -9,6 +9,7 @@ enum {
     BLOB_FEET_Y = 100,
     BLOB_SIT_MAX = 12,
     BLOB_SIT_DROP = 21,
+    BLOB_SCOOP_STEPS = 12,
 };
 
 typedef struct {
@@ -42,7 +43,7 @@ typedef struct {
 
 typedef struct {
     int yaw, bank, arm_swing, reach;
-    int sit, squash, wave, wave_sway;
+    int sit, squash, wave, wave_sway, scoop;
     blob_color_t color;
     blob_step_t feet[2];
 } blob_pose_t;
@@ -50,3 +51,5 @@ typedef struct {
 void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face);
 // Update the latest body buffer and optionally report the sprite pixels to refresh.
 void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds);
+// Project the held prop from the latest body's feet pivot.
+void blob_scoop_center(int scoop, int *x, int *y);

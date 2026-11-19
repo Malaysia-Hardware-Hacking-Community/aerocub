@@ -41,11 +41,11 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 
 ### Care controls
 
-The aqua-styled **Care** menu works offline and shows hunger, happiness, and cleanliness.
+The aqua-styled **Care** menu works offline and shows fullness, happiness, and cleanliness. A new pet has 80 fullness. Food raises fullness, and each minute lowers it as the pet gets hungry.
 
-- **Feed** drops golden dew on the floor. The pet approaches and drinks it, lowering hunger by 25.
-- **Play** starts a 3D beach-ball rally. The pet chases the ball and rolls it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
-- **Clean** restores cleanliness and plays a washing reaction. While the pet is running, hunger rises and cleanliness falls by one each minute.
+- **Feed** drops a bean-shaped golden dew. The pet walks over, scoops it up with both hands, and drinks it. Fullness rises by up to 25 points, with a maximum of 100.
+- **Play** starts a 3D beach-ball rally. The pet chases the ball and nudges it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
+- **Clean** restores cleanliness. The pet scrubs as bubbles rise off its body. Cleanliness falls by one each minute.
 
 The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
 
@@ -78,11 +78,11 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 - The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
-Run the renderer check from the repository root to verify face refreshes, sprite bounds, occlusion, and foot contact.
+Run the renderer check from the repository root to verify face refreshes, sprite bounds, occlusion, foot contact, and the dew grip.
 
 ```sh
 cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
-  firmware/main/blob_model.c -lm -o /tmp/aerocub-check-pet-model
+  firmware/main/blob_model.c firmware/main/care_objects.c -lm -o /tmp/aerocub-check-pet-model
 /tmp/aerocub-check-pet-model
 ```
 
