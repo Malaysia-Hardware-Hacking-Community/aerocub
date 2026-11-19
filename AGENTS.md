@@ -16,7 +16,7 @@ Check the silkscreen for the board revision; the docs go up to V1.2.
 
 | Part | Detail | Pet use |
 |---|---|---|
-| SoC | ESP32-S31NRV16, dual-core RISC-V, 16 MB PSRAM | |
+| SoC | ESP32-S31NRV16, dual-core RISC-V, 16 MB PSRAM. PIE SIMD runs on core 1 | Local speech recognition |
 | Flash | 16 MB SPI NOR + 1 Gbit SPI NAND | NOR: firmware. NAND: saved pet state, sound and image assets |
 | Display | 2.16" 480x480 AMOLED, QSPI, CO5300 driver | Pet face and animations |
 | Touch | CST9220, I2C 0x5A | Petting, feeding, menu |

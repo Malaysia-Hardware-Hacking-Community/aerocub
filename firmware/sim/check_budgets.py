@@ -46,17 +46,23 @@ if __name__ == "__main__":
     (instructions,) = read_metrics(profile, r"\[profile-blocks\] top \d+ functions of (\d+) instructions")
     check("Profiled instructions in 13 emulated seconds", instructions, 1_050_000_000)
 
-    (main_stack,) = read_metrics(smoke, r"aerocub: budget: main_stack=(\d+)")
-    (audio_stack,) = read_metrics(smoke, r"aerocub_io: budget: audio_stack=(\d+)")
-    lvgl_stack, internal, psram, dma = read_metrics(
-        smoke, r"aerocub: budget: lvgl_stack=(\d+) internal=(\d+) psram=(\d+) dma_block=(\d+)"
-    )
-    check("Main task stack headroom (bytes)", main_stack, 1792, minimum=True)
-    check("Audio task stack headroom (bytes)", audio_stack, 2304, minimum=True)
-    check("LVGL task stack headroom (bytes)", lvgl_stack, 2560, minimum=True)
-    check("Minimum free internal heap (bytes)", internal, 168 * 1024, minimum=True)
-    check("Minimum free PSRAM heap (bytes)", psram, 14 * 1024 * 1024, minimum=True)
-    check("Largest free DMA block at end of smoke test (bytes)", dma, 128 * 1024, minimum=True)
+    scenarios = [("Smoke", smoke)]
+    if sys.argv[1:] == ["--voice"]:
+        scenarios.append(("Voice", Path("build/sim/voice.log").read_text()))
+    elif sys.argv[1:]:
+        raise SystemExit("Usage: python sim/check_budgets.py [--voice]")
+    for name, log in scenarios:
+        (main_stack,) = read_metrics(log, r"aerocub: budget: main_stack=(\d+)")
+        (audio_stack,) = read_metrics(log, r"aerocub_io: budget: audio_stack=(\d+)")
+        lvgl_stack, internal, psram, dma = read_metrics(
+            log, r"aerocub: budget: lvgl_stack=(\d+) internal=(\d+) psram=(\d+) dma_block=(\d+)"
+        )
+        check(f"{name} main task stack headroom (bytes)", main_stack, 1792, minimum=True)
+        check(f"{name} audio task stack headroom (bytes)", audio_stack, 2304, minimum=True)
+        check(f"{name} LVGL task stack headroom (bytes)", lvgl_stack, 2560, minimum=True)
+        check(f"{name} minimum free internal heap (bytes)", internal, 168 * 1024, minimum=True)
+        check(f"{name} minimum free PSRAM heap (bytes)", psram, 14 * 1024 * 1024, minimum=True)
+        check(f"{name} largest free DMA block at checkpoint (bytes)", dma, 128 * 1024, minimum=True)
 
     if failures:
         raise SystemExit("Budgets exceeded: " + ", ".join(failures))

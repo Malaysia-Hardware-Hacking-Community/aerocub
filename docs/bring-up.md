@@ -41,7 +41,39 @@ Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial de
 idf.py --preview -p PORT flash monitor
 ```
 
-After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. Press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. With the voice relay disconnected, press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+
+## Talk to the pet
+
+The board captures speech while you hold **AI**, up to four seconds. The pet answers in its thought bubble using its current state. Hold **AI** while saying “How are you?”, “Are you hungry?”, “What do you need?”, “Do you want to play?”, “Are you tired?”, “Are you clean?”, or “Where are you?”. Release it to see the reply.
+
+### Recognize commands on the board
+
+Build the optional ESP-SR configuration and flash it with ESP-IDF. The full flash writes the partition table and the MultiNet7 model image. Run these commands from `firmware/` with the toolchain active.
+
+```sh
+idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON build
+idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON -p PORT flash monitor
+```
+
+Wait for `Offline voice ready` before pressing **AI**. With the USB relay stopped, switch to Lagoon and ask “Where are you?” to check that the reply follows the current enclosure. The device reports minimum free internal RAM and PSRAM, plus audio-task stack headroom, after each turn. A connected USB voice relay takes priority while it is running.
+
+This build reserves 2.5 MiB for the app and 3 MiB for the model image. The pinned esp32sim release runs the USB relay tests in CI. Testing the complete offline path through the microphone, recognizer, and LCD requires a physical board. [ESP-SR model loading](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s31/flash_model/README.html)
+
+### Use the USB voice relay
+
+A computer connected by USB can recognize English speech with PocketSphinx and return the question’s topic. The relay processes audio locally and discards each clip.
+
+From the repository root, install the relay in a Python 3.12 environment and start it with the same USB device used to flash the board. Close the serial monitor before starting the relay.
+
+```sh
+python3.12 -m venv ~/aerocub-voice-env
+. ~/aerocub-voice-env/bin/activate
+python -m pip install --no-deps -r server/voice-requirements.txt
+python server/voice.py --serial PORT
+```
+
+If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
 
 ## Emulate the board
 
@@ -72,6 +104,8 @@ sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
 
 The local runner shows the Mosaico's rounded-square display. Click **Enable audio** to hear playback or **Mute audio** to turn it off. Press the emulated **AI button** to run the check. The command feeds a continuous test tone into the simulated mic. Use `--mic-wav /path/to/input.wav` in place of `--i2s-tone 0:900:0.25` to feed a recording. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
 
+To test the thought bubble over voice, start the runner with `--mic-wav sim/where-are-you.wav` in place of the tone, then run `python ../server/voice.py --emulator 8080` from `firmware/` in a second terminal. Hold the emulated **AI button** for about two seconds of emulator time. The simulator plays a WAV once per boot. The checked-in English clip was synthesized with Flite's SLT voice. [Flite](https://github.com/festvox/flite/tree/v2.2)
+
 The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 
 The emulator models the board revision used by the [esp32sim Mosaico reference](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo). Check the physical board for its revision, boot behavior, and touch alignment before taking the firmware to the demo.
@@ -92,7 +126,7 @@ The performance build leaves 22% of the app partition free. Touch and display ti
 
 GitHub Actions builds both firmware variants with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock.
 
-Each build has a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI uses the smoke run to check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and a screenshot.
+Each build has a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs the original smoke test and a voice turn that feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both runs check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and screenshots.
 
 After building both variants, run the same checks locally from `firmware/` with Node.js 22+ and the ESP-IDF environment active.
 
@@ -102,3 +136,5 @@ node sim/latency.mjs "$rom"
 sh sim/smoke.sh "$rom"
 python sim/check_budgets.py
 ```
+
+With the relay dependencies installed in the same Python environment, run `sh sim/voice.sh "$rom"` and `python sim/check_budgets.py --voice` to include the voice check.

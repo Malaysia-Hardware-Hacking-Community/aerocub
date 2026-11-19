@@ -1,9 +1,13 @@
 #include "board_io.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #include "bsp/esp_mosaico.h"
 #include "esp_heap_caps.h"
@@ -11,80 +15,293 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#if AEROCUB_LOCAL_VOICE
+#include "speech.h"
+#endif
+
 enum {
     AUDIO_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 4,
     AUDIO_SAMPLES = AUDIO_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
+    VOICE_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 50,
+    VOICE_PACKET_BYTES = 3 + VOICE_FRAMES / 3 * 4,
+    VOICE_MAX_PACKETS = 200,
+    VOICE_INPUTS_PER_SAMPLE = 6,
+    VOICE_LEASE_MS = 4000,
+    VOICE_REPLY_MS = 5000,
 };
 
 static const char *TAG = "aerocub_io";
 static atomic_uint presses;
+static atomic_bool ai_held, audio_busy;
+static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
 
-static void check_audio(void *context)
+#if AEROCUB_LOCAL_VOICE
+static atomic_uint local_reply;
+
+char board_voice_take_local_reply(void)
+{
+    return atomic_exchange(&local_reply, 0);
+}
+#endif
+
+static bool before_deadline(uint32_t deadline)
+{
+    return (int32_t)(deadline - xTaskGetTickCount()) > 0;
+}
+
+char board_voice_input(char byte)
+{
+    static char line[11];
+    static size_t length;
+    if (byte == '@') {
+        length = 1;
+    } else if (length && byte == '\n') {
+        const size_t size = length;
+        length = 0;
+        if (size == 2 && line[1] == 'V') {
+            const uint32_t previous = atomic_exchange(&relay_until, xTaskGetTickCount() + pdMS_TO_TICKS(VOICE_LEASE_MS));
+#if CONFIG_AEROCUB_SIMULATOR
+            if (!previous || !before_deadline(previous)) {
+                ESP_LOGI(TAG, "voice: relay connected");
+            }
+#else
+            (void)previous;
+#endif
+        } else if (size == sizeof(line) && line[1] == 'R' &&
+                   line[10] && strchr("GMNHEPBLU", line[10])) {
+            const char intent = line[10];
+            line[10] = '\0';
+            char *end;
+            const unsigned turn = strtoul(line + 2, &end, 16);
+            unsigned pending = atomic_load(&waiting_turn);
+            if (pending && pending == turn && end == line + 10 &&
+                before_deadline(atomic_load(&reply_until)) &&
+                atomic_compare_exchange_strong(&waiting_turn, &pending, 0)) {
+                return intent;
+            }
+        }
+    } else if (length && byte != '\r') {
+        if (length < sizeof(line)) {
+            line[length++] = byte;
+        } else {
+            length = 0;
+        }
+    }
+    return 0;
+}
+
+bool board_voice_timed_out(void)
+{
+    unsigned turn = atomic_load(&waiting_turn);
+    return turn && !before_deadline(atomic_load(&reply_until)) &&
+           atomic_compare_exchange_strong(&waiting_turn, &turn, 0);
+}
+
+static bool voice_write(const char *data, size_t length)
+{
+    return write(STDOUT_FILENO, data, length) == (ssize_t)length;
+}
+
+static esp_codec_dev_handle_t open_voice_mic(void)
+{
+    esp_codec_dev_sample_info_t format = {
+        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
+        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
+    return mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK ? mic : NULL;
+}
+
+static inline int16_t voice_sample(const int16_t *frame)
+{
+    // Average three stereo input frames per mono sample at 16 kHz.
+    return (frame[0] + frame[1] + frame[2] + frame[3] + frame[4] + frame[5]) / VOICE_INPUTS_PER_SAMPLE;
+}
+
+static bool capture_voice(int16_t *clip, char *packet)
+{
+    static uint32_t turn;
+    static const char hex[] = "0123456789abcdef";
+    if (!++turn) {
+        ++turn;
+    }
+    esp_codec_dev_handle_t mic = open_voice_mic();
+    if (!mic) {
+        return false;
+    }
+    char begin[12];
+    snprintf(begin, sizeof(begin), "@B%08" PRIx32 "\n", turn);
+    bool ok = voice_write(begin, sizeof(begin) - 1);
+    atomic_fetch_or(&presses, BOARD_VOICE_LISTENING);
+    packet[0] = '@';
+    packet[1] = 'A';
+    packet[VOICE_PACKET_BYTES - 1] = '\n';
+    for (unsigned i = 0; ok && i < VOICE_MAX_PACKETS && (!i || atomic_load(&ai_held)); i++) {
+        if (esp_codec_dev_read(mic, clip, VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS * sizeof(*clip)) != ESP_CODEC_DEV_OK) {
+            ok = false;
+            break;
+        }
+        char *dst = packet + 2;
+        for (unsigned frame = 0; frame < VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS;
+             frame += VOICE_INPUTS_PER_SAMPLE) {
+            const uint16_t sample = voice_sample(clip + frame);
+            *dst++ = hex[(sample >> 4) & 15];
+            *dst++ = hex[sample & 15];
+            *dst++ = hex[sample >> 12];
+            *dst++ = hex[(sample >> 8) & 15];
+        }
+        ok = voice_write(packet, VOICE_PACKET_BYTES);
+    }
+    esp_codec_dev_close(mic);
+    if (ok) {
+        atomic_store(&reply_until, xTaskGetTickCount() + pdMS_TO_TICKS(VOICE_REPLY_MS));
+        atomic_store(&waiting_turn, turn);
+        atomic_fetch_or(&presses, BOARD_VOICE_THINKING);
+        if (voice_write("@E\n", 3)) {
+            return true;
+        }
+        atomic_store(&waiting_turn, 0);
+    }
+    voice_write("@X\n", 3);
+    return false;
+}
+
+#if AEROCUB_LOCAL_VOICE
+static char capture_local_voice(int16_t *clip, int samples)
+{
+    esp_codec_dev_handle_t mic = open_voice_mic();
+    if (!mic) {
+        return 0;
+    }
+    speech_reset();
+    atomic_fetch_or(&presses, BOARD_VOICE_LISTENING);
+    const int bytes = samples * VOICE_INPUTS_PER_SAMPLE * sizeof(*clip);
+    const int frames = VOICE_FRAMES / 3 * VOICE_MAX_PACKETS / samples;
+    char intent = 0;
+    for (int i = 0; i < frames && (!i || atomic_load(&ai_held)); i++) {
+        if (esp_codec_dev_read(mic, clip, bytes) != ESP_CODEC_DEV_OK) {
+            esp_codec_dev_close(mic);
+            return 0;
+        }
+        if (!intent) {
+            for (int s = 0; s < samples; s++) {
+                clip[s] = voice_sample(clip + s * VOICE_INPUTS_PER_SAMPLE);
+            }
+            intent = speech_detect(clip);
+        }
+    }
+    esp_codec_dev_close(mic);
+    if (!intent) {
+        atomic_fetch_or(&presses, BOARD_VOICE_THINKING);
+        // Give the decoder up to 300 ms of trailing silence after button release.
+        memset(clip, 0, samples * sizeof(*clip));
+        for (int s = samples; s <= 4800 && !intent; s += samples) {
+            intent = speech_detect(clip);
+        }
+    }
+    return intent ? intent : 'U';
+}
+#endif
+
+static void check_audio(int16_t *clip, int bytes)
+{
+    esp_codec_dev_sample_info_t format = {
+        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
+        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
+    esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
+    const bool recording = mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK;
+    const bool playback = speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK;
+    if (playback) {
+        esp_codec_dev_set_out_vol(speaker, 30);
+    }
+
+    int peak = 0;
+    if (recording && esp_codec_dev_read(mic, clip, bytes) == ESP_CODEC_DEV_OK) {
+        for (int i = 0; i < AUDIO_SAMPLES; ++i) {
+            const int level = abs(clip[i]);
+            peak = level > peak ? level : peak;
+        }
+        ESP_LOGI(TAG, "audio: microphone peak %d", peak);
+    } else {
+        ESP_LOGW(TAG, "Microphone check failed");
+    }
+
+    if (peak < 128) {
+        const float radians = 6.2831853f * 660.0f / BSP_AUDIO_DEFAULT_SAMPLE_RATE;
+        for (int i = 0; i < AUDIO_FRAMES; ++i) {
+            const int16_t sample = 4000.0f * sinf(radians * i) * (AUDIO_FRAMES - i) / AUDIO_FRAMES;
+            for (int ch = 0; ch < BSP_AUDIO_DEFAULT_CHANNELS; ++ch) {
+                clip[i * BSP_AUDIO_DEFAULT_CHANNELS + ch] = sample;
+            }
+        }
+    }
+    if (playback && esp_codec_dev_write(speaker, clip, bytes) == ESP_CODEC_DEV_OK) {
+        ESP_LOGI(TAG, "audio: speaker playback");
+    } else {
+        ESP_LOGW(TAG, "Speaker check failed");
+    }
+    const bool vibrating = bsp_motor_set(true) == ESP_OK;
+    // Allow the queued tail to leave the I2S DMA buffer before closing the codec.
+    vTaskDelay(pdMS_TO_TICKS(60));
+    if (vibrating) {
+        bsp_motor_set(false);
+    }
+    if (recording) {
+        esp_codec_dev_close(mic);
+    }
+    if (playback) {
+        esp_codec_dev_close(speaker);
+    }
+}
+
+static void audio_worker(void *context)
 {
     (void)context;
     int16_t *clip = NULL;
     const int bytes = AUDIO_SAMPLES * sizeof(*clip);
+#if AEROCUB_LOCAL_VOICE
+    const int local_samples = speech_init(AUDIO_SAMPLES / VOICE_INPUTS_PER_SAMPLE);
+#endif
 
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (!clip) {
-            clip = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            clip = heap_caps_malloc(bytes + VOICE_PACKET_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (!clip) {
                 ESP_LOGW(TAG, "Audio buffer unavailable");
+                atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
+                atomic_store(&audio_busy, false);
                 continue;
             }
         }
-        esp_codec_dev_sample_info_t format = {
-            .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
-            .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
-            .channel = BSP_AUDIO_DEFAULT_CHANNELS,
-        };
-        esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
-        esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
-        const bool recording = mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK;
-        const bool playback = speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK;
-        if (playback) {
-            esp_codec_dev_set_out_vol(speaker, 30);
-        }
-
-        int peak = 0;
-        if (recording && esp_codec_dev_read(mic, clip, bytes) == ESP_CODEC_DEV_OK) {
-            for (int i = 0; i < AUDIO_SAMPLES; ++i) {
-                const int level = abs(clip[i]);
-                peak = level > peak ? level : peak;
+        const uint32_t lease = atomic_load(&relay_until);
+        if (lease && before_deadline(lease)) {
+            if (!capture_voice(clip, (char *)clip + bytes)) {
+                atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
             }
-            ESP_LOGI(TAG, "audio: microphone peak %d", peak);
-        } else {
-            ESP_LOGW(TAG, "Microphone check failed");
-        }
-
-        if (peak < 128) {
-            const float radians = 6.2831853f * 660.0f / BSP_AUDIO_DEFAULT_SAMPLE_RATE;
-            for (int i = 0; i < AUDIO_FRAMES; ++i) {
-                const int16_t sample = 4000.0f * sinf(radians * i) * (AUDIO_FRAMES - i) / AUDIO_FRAMES;
-                for (int ch = 0; ch < BSP_AUDIO_DEFAULT_CHANNELS; ++ch) {
-                    clip[i * BSP_AUDIO_DEFAULT_CHANNELS + ch] = sample;
-                }
+#if AEROCUB_LOCAL_VOICE
+        } else if (local_samples) {
+            const char intent = capture_local_voice(clip, local_samples);
+            if (intent) {
+                atomic_store(&local_reply, intent);
+            } else {
+                atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
             }
-        }
-        if (playback && esp_codec_dev_write(speaker, clip, bytes) == ESP_CODEC_DEV_OK) {
-            ESP_LOGI(TAG, "audio: speaker playback");
+            ESP_LOGI(TAG, "Offline voice headroom: internal=%zu psram=%zu audio_stack=%u",
+                     heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
         } else {
-            ESP_LOGW(TAG, "Speaker check failed");
+            atomic_fetch_or(&presses, BOARD_AI_PRESSED);
+            check_audio(clip, bytes);
         }
-        const bool vibrating = bsp_motor_set(true) == ESP_OK;
-        // Allow the queued tail to leave the I2S DMA buffer before closing the codec.
-        vTaskDelay(pdMS_TO_TICKS(60));
-        if (vibrating) {
-            bsp_motor_set(false);
-        }
-        if (recording) {
-            esp_codec_dev_close(mic);
-        }
-        if (playback) {
-            esp_codec_dev_close(speaker);
-        }
+        atomic_store(&audio_busy, false);
 #if CONFIG_AEROCUB_SIMULATOR
         ESP_LOGI(TAG, "budget: audio_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
@@ -95,22 +312,46 @@ static void button_pressed(void *button, void *context)
 {
     (void)button;
     const unsigned key = (uintptr_t)context;
-    atomic_fetch_or(&presses, key);
-    if (key == BOARD_AI_PRESSED && audio_task) {
-        xTaskNotifyGive(audio_task);
+    if (key == BOARD_AI_PRESSED) {
+        atomic_store(&ai_held, true);
+#if AEROCUB_LOCAL_VOICE
+        if (atomic_load(&local_reply)) {
+            return;
+        }
+#endif
+        if (audio_task && !atomic_load(&waiting_turn) && !atomic_exchange(&audio_busy, true)) {
+            xTaskNotifyGive(audio_task);
+        }
+    } else {
+        atomic_fetch_or(&presses, key);
     }
+}
+
+static void ai_released(void *button, void *context)
+{
+    (void)button;
+    (void)context;
+    atomic_store(&ai_held, false);
 }
 
 void board_io_start(void)
 {
-    if (xTaskCreate(check_audio, "audio_check", 4096, NULL, 4, &audio_task) != pdPASS) {
+#if AEROCUB_LOCAL_VOICE
+    // ESP32-S31 executes ESP-SR's SIMD instructions on core 1.
+    const BaseType_t started = xTaskCreatePinnedToCore(audio_worker, "aerocub_audio", 8192,
+                                                       NULL, 4, &audio_task, 1);
+#else
+    const BaseType_t started = xTaskCreate(audio_worker, "aerocub_audio", 4096, NULL, 4, &audio_task);
+#endif
+    if (started != pdPASS) {
         ESP_LOGW(TAG, "Audio check task unavailable");
     }
 
     button_handle_t ai[BSP_BUTTON_NUM];
     if (bsp_iot_button_create(ai, NULL, BSP_BUTTON_NUM) != ESP_OK ||
         iot_button_register_cb(ai[BSP_BUTTON_AI], BUTTON_PRESS_DOWN, NULL,
-                               button_pressed, (void *)BOARD_AI_PRESSED) != ESP_OK) {
+                               button_pressed, (void *)BOARD_AI_PRESSED) != ESP_OK ||
+        iot_button_register_cb(ai[BSP_BUTTON_AI], BUTTON_PRESS_UP, NULL, ai_released, NULL) != ESP_OK) {
         ESP_LOGW(TAG, "AI button setup failed");
     }
 

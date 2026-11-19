@@ -1,8 +1,11 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "attention.h"
 #include "blob_model.h"
@@ -14,13 +17,9 @@
 #include "lvgl.h"
 
 #if CONFIG_AEROCUB_SIMULATOR
-#include <fcntl.h>
-#include <unistd.h>
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
-static bool gaze_console_ready;
 
 static esp_err_t simulator_draw(lv_display_t *display, esp_lcd_panel_handle_t panel,
                                  int left, int top, int right, int bottom,
@@ -38,6 +37,7 @@ static esp_err_t simulator_draw(lv_display_t *display, esp_lcd_panel_handle_t pa
 #endif
 
 static const char *TAG = "aerocub";
+static bool console_ready;
 
 enum {
     SHADOW_W = 68,
@@ -50,6 +50,8 @@ enum {
     WASH_BUBBLES = 3,
     DISPLAY_REFRESH_MS = 16,
     TOUCH_POLL_MS = 12,
+    THOUGHT_MS = 2800,
+    VOICE_THOUGHT_MS = 5500,
     COMPACT_BLOB_WIDTH = 120,
     COMPACT_BLOB_OFFSET = (BLOB_WIDTH - COMPACT_BLOB_WIDTH) / 2,
 };
@@ -165,7 +167,7 @@ static struct {
     lv_obj_t *bubble_tail;
     lv_point_t position, origin, target, last_tap;
     blob_pose_t pose;
-    uint32_t phase_start, travel_ms, pause_ms, reaction_start, rest_start, bubble_start, tap_at;
+    uint32_t phase_start, travel_ms, pause_ms, reaction_start, rest_start, bubble_start, bubble_ms, tap_at;
     int scale, energy, sit, distance, heading, step_length;
     int walks_until_sit;
     bool pose_drawn, reacting, happy, exploring, resting, dashing, waving, tapped;
@@ -182,13 +184,53 @@ static int scale_at(int y)
     return 173 + (y - place->top) * 96 / (place->bottom - place->top);
 }
 
-static void show_thought(const char *text, uint32_t now)
+static void set_thought(const char *text, uint32_t now, uint32_t duration)
 {
     lv_label_set_text_static(pet.bubble, text);
     lv_obj_remove_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
     lv_obj_update_layout(pet.bubble);
     pet.bubble_start = now;
+    pet.bubble_ms = duration;
+}
+
+static void show_thought(const char *text, uint32_t now)
+{
+    if (pet.bubble_ms == THOUGHT_MS || lv_tick_elaps(pet.bubble_start) >= pet.bubble_ms) {
+        set_thought(text, now, THOUGHT_MS);
+    }
+}
+
+static void answer_voice(char intent, uint32_t now)
+{
+    static char place[48];
+    const char *reply;
+    switch (intent) {
+        case 'G': reply = "Hi! Good to see you."; break;
+        case 'M':
+            reply = pet.resting || pet.energy <= 24 ? "I'm feeling sleepy." :
+                    care.happiness >= 75 ? "I'm feeling happy!" : "I'm feeling curious.";
+            break;
+        case 'N':
+            reply = care.hunger >= 60 ? "I'd love a golden dew." :
+                    pet.energy <= 24 ? "I could use a nap." :
+                    care.cleanliness <= 45 ? "I'd like a bath." : "Let's play together!";
+            break;
+        case 'H': reply = care.hunger >= 60 ? "Yes, a golden dew please!" : "I'm full for now."; break;
+        case 'E': reply = pet.energy <= 24 ? "Yes, I need a rest." : "I have energy to spare!"; break;
+        case 'P': reply = pet.energy <= 12 ? "Can we play after a nap?" : "Yes! Tap Play in Care."; break;
+        case 'B': reply = care.cleanliness <= 45 ? "Yes, a bath sounds nice." : "I'm nice and clean."; break;
+        case 'L':
+            snprintf(place, sizeof(place), "I'm in %s.", current_enclosure()->name);
+            reply = place;
+            break;
+        case 'O': reply = "The voice relay timed out."; break;
+        default: reply = "I didn't catch that. Try again?"; break;
+    }
+    set_thought(reply, now, VOICE_THOUGHT_MS);
+#if CONFIG_AEROCUB_SIMULATOR
+    ESP_LOGI(TAG, "voice: reply %s", reply);
+#endif
 }
 
 static void draw_pet(blob_pose_t pose)
@@ -215,7 +257,7 @@ static void draw_pet(blob_pose_t pose)
     if (lv_obj_has_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN)) {
         return;
     }
-    if (lv_tick_elaps(pet.bubble_start) >= 2800) {
+    if (lv_tick_elaps(pet.bubble_start) >= pet.bubble_ms) {
         lv_obj_add_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
         return;
@@ -535,26 +577,7 @@ static void animate_care(blob_pose_t *pose, uint32_t now)
 static void wander(lv_timer_t *timer)
 {
     (void)timer;
-#if CONFIG_AEROCUB_SIMULATOR
-    if (gaze_console_ready) {
-        char samples[16];
-        const int count = read(STDIN_FILENO, samples, sizeof(samples));
-        for (int i = 0; i < count; i++) {
-            if (samples[i] == '+' || samples[i] == '-') {
-                aerocub_report_direct_gaze(samples[i] == '+');
-            } else if (samples[i] == '?') {
-                ESP_LOGI(TAG, "budget: lvgl_stack=%u internal=%zu psram=%zu dma_block=%zu",
-                         (unsigned)uxTaskGetStackHighWaterMark(NULL),
-                         heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                         heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
-                         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-            }
-        }
-    }
-#endif
-
     const uint32_t now = lv_tick_get();
-    advance_needs(now);
     const unsigned buttons = board_io_take_presses();
     if (buttons & BOARD_BOOT_PRESSED) {
         ESP_LOGI(TAG, "button: BOOT");
@@ -564,6 +587,46 @@ static void wander(lv_timer_t *timer)
         ESP_LOGI(TAG, "button: AI");
         show_thought("Checking my microphone.", now);
     }
+    if (buttons & BOARD_VOICE_LISTENING) {
+        set_thought("Listening...", now, VOICE_THOUGHT_MS);
+    }
+    if (buttons & BOARD_VOICE_THINKING) {
+        set_thought("Thinking...", now, VOICE_THOUGHT_MS);
+    }
+    if (buttons & BOARD_VOICE_ERROR) {
+        set_thought("I couldn't record that.", now, VOICE_THOUGHT_MS);
+    }
+    if (console_ready) {
+        char samples[16];
+        const int count = read(STDIN_FILENO, samples, sizeof(samples));
+        for (int i = 0; i < count; i++) {
+            const char intent = board_voice_input(samples[i]);
+            if (intent) {
+                answer_voice(intent, now);
+            }
+#if CONFIG_AEROCUB_SIMULATOR
+            if (samples[i] == '+' || samples[i] == '-') {
+                aerocub_report_direct_gaze(samples[i] == '+');
+            } else if (samples[i] == '?') {
+                ESP_LOGI(TAG, "budget: lvgl_stack=%u internal=%zu psram=%zu dma_block=%zu",
+                         (unsigned)uxTaskGetStackHighWaterMark(NULL),
+                         heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                         heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+            }
+#endif
+        }
+    }
+    if (board_voice_timed_out()) {
+        answer_voice('O', now);
+    }
+#if AEROCUB_LOCAL_VOICE
+    const char local_intent = board_voice_take_local_reply();
+    if (local_intent) {
+        answer_voice(local_intent, now);
+    }
+#endif
+    advance_needs(now);
     bool wave_started, direct_gaze;
     const int wave = attention_wave(now, &wave_started, &direct_gaze);
     blob_pose_t pose = {0};
@@ -1047,11 +1110,11 @@ void app_main(void)
         .custom_draw_bitmap = simulator_draw,
     };
     ESP_ERROR_CHECK(esp_lv_adapter_set_draw_bitmap_callbacks(display, &callbacks, NULL));
-    gaze_console_ready = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) == 0;
-    if (!gaze_console_ready) {
-        ESP_LOGE(TAG, "Simulated gaze console unavailable");
-    }
 #endif
+    console_ready = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) == 0;
+    if (!console_ready) {
+        ESP_LOGE(TAG, "Voice console unavailable");
+    }
 
     lv_obj_t *screen = lv_display_get_screen_active(display);
     lv_timer_set_period(lv_display_get_refr_timer(display), DISPLAY_REFRESH_MS);
