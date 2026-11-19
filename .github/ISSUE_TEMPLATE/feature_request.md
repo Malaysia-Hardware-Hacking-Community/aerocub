@@ -1,21 +1,21 @@
 ---
 name: Feature / task
-about: A new pet behaviour, sense, or piece of work
+about: Propose a feature or improvement for Aerocub
 title: "feat: "
 labels: enhancement
 ---
 
-## What
+## Goal
 
-<!-- e.g. "Pet gets sleepy when placed face-down" -->
+<!-- Describe what the user should be able to do or observe. -->
 
-## Hardware / services involved
+## Scope
 
-<!-- e.g. IMU, mic, display, touch, Agora, AWS -->
+<!-- List affected build profiles, hardware, or services if known. -->
 
-## Done when
+## Acceptance checks
 
-<!-- A behaviour you can see or hear on the device. -->
+<!-- Describe how a contributor can verify the behavior on the board or in the emulator. -->
 
 ## Demo priority
 

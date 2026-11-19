@@ -138,7 +138,7 @@ The performance build leaves 22% of the app partition free. Touch and display ti
 
 GitHub Actions builds the standard board and simulator firmware with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock. The workflow also builds the linked board and simulator firmware and runs the docked-visit test.
 
-Each build has a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs the original smoke test and a voice turn that feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both runs check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and screenshots.
+The standard board and simulator builds each have a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs the original smoke test and a voice turn that feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both runs check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and screenshots.
 
 After building both variants, run the same checks locally from `firmware/` with Node.js 22+ and the ESP-IDF environment active.
 

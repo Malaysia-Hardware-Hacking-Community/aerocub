@@ -1,18 +1,17 @@
-## What
+## Summary
 
-<!-- One or two lines: what this PR changes. -->
+<!-- Describe what changes and why. Link the issue if applicable. -->
 
-Closes #
+## Verification
 
-## How it was tested
+- Build profiles and commands
+- Simulator or CI results
+- Board revision and observed behavior, or why hardware testing was unavailable
+- Review findings or open verification gaps
 
-- [ ] `idf.py build` passes
-- [ ] Flashed to an ESP-Mosaico (board revision: ) and checked the behaviour
-- [ ] Not tested on hardware. Reason:
-
-<!-- Monitor output, a photo or a short clip of the pet's reaction helps. -->
+<!-- Include before/after measurements for performance changes and state whether two kits were used for docking changes. -->
 
 ## Checklist
 
-- [ ] No secrets (Wi-Fi, Agora, AWS keys) in the diff
-- [ ] `AGENTS.md` hardware table updated if pins, addresses or hardware assumptions changed
+- [ ] Checked the diff and attached logs for credentials and personal data.
+- [ ] Updated related documentation, including the `AGENTS.md` hardware table when hardware assumptions changed.

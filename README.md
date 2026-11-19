@@ -8,6 +8,8 @@ Built for the Physical AI Hackathon Malaysia 2026. Aerocub explores three habita
   <img src="docs/preview.gif" width="400" alt="Aerocub drinking a golden dewdrop and returning a beach ball in the emulator">
 </p>
 
+Try it in the emulator or flash it to an ESP-Mosaico. The optional linked build lets two docked kits exchange greetings. [Board setup](docs/bring-up.md#build-and-flash) · [Docked visits](docs/bring-up.md#let-two-pets-visit)
+
 ## Run the emulator
 
 Install ESP-IDF, add `esp32sim-s31` to your `PATH`, and prepare the ESP32-S31 ROM. For the browser preview, use the `web` directory from the esp32sim source checkout. [Toolchain setup](docs/bring-up.md#install-the-firmware-toolchain) · [Emulator setup](docs/bring-up.md#emulate-the-board)
@@ -73,8 +75,20 @@ The emulator relay transcribes English speech and matches supported topics such 
 2. **Learn a routine on the board.** Record hourly patterns of interaction, motion, and noise. If you often play around 7 p.m., the pet could start looking expectant around that time.
 3. **Handle free-form conversation.** Use Agora for voice and Amazon Bedrock for replies grounded in the pet’s mood, needs, and learned habits.
 
-## Development
+## Repository layout
 
-- [Build and flash the ESP-Mosaico](docs/bring-up.md#build-and-flash)
-- [Run the smoke, voice, and latency checks](docs/bring-up.md#continuous-integration)
-- [Read the feature design and milestones](docs/features.md)
+| Path | Contents |
+| --- | --- |
+| [firmware/main/](firmware/main/) | ESP-IDF application, pet behavior, hardware I/O, rendering, and enclosure art |
+| [firmware/sim/](firmware/sim/) | Emulator runner, input fixtures, and smoke, voice, docking, and latency tests |
+| [firmware/speech/](firmware/speech/) and [firmware/pet_link/](firmware/pet_link/) | Optional on-device speech recognition and docked visits |
+| [server/](server/) | Local Python speech relay |
+| [docs/](docs/) | Hardware bring-up, feature design, and demo preview |
+
+## Contributing
+
+Use the contributor guide to set up a development environment, choose checks for your build profile, and coordinate work across coding agents. [Contributing](CONTRIBUTING.md) · [Feature design and milestones](docs/features.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)
+
+## License
+
+See the [GNU General Public License v3.0](LICENSE).
