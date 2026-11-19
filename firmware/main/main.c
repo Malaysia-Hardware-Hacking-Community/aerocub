@@ -7,6 +7,7 @@
 #include "attention.h"
 #include "blob_model.h"
 #include "board_io.h"
+#include "care_objects.h"
 #include "bsp/esp_mosaico.h"
 #include "enclosure.h"
 #include "esp_log.h"
@@ -41,9 +42,28 @@ enum {
     PROGRESS_MAX = 1024,
     PET_REACTION_MS = 520,
     REST_MS = 3500,
+    CARE_MS = 1100,
+    NEEDS_MINUTE_MS = 60000,
+    WASH_BUBBLES = 3,
 };
 
+typedef enum {
+    CARE_NONE,
+    CARE_FEED,
+    CARE_PLAY,
+    CARE_CLEAN,
+} care_action_t;
+
+typedef enum {
+    BALL_OUTBOUND,
+    BALL_CHASING,
+    BALL_RETURNING,
+    BALL_READY,
+} ball_phase_t;
+
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t blob_pixels[BLOB_WIDTH * BLOB_HEIGHT];
+static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t ball_pixels[BEACH_BALL_SIZE * BEACH_BALL_SIZE];
+static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t dew_pixels[DEW_WIDTH * DEW_HEIGHT];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint8_t shadow_pixels[SHADOW_W * SHADOW_H];
 
 static const lv_image_dsc_t blob_image = {
@@ -62,6 +82,22 @@ static const lv_image_dsc_t shadow_image = {
     },
     .data_size = sizeof(shadow_pixels),
     .data = shadow_pixels,
+};
+
+static const lv_image_dsc_t ball_image = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+        .w = BEACH_BALL_SIZE, .h = BEACH_BALL_SIZE, .stride = BEACH_BALL_SIZE * 4,
+    },
+    .data_size = sizeof(ball_pixels), .data = (const uint8_t *)ball_pixels,
+};
+
+static const lv_image_dsc_t dew_image = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+        .w = DEW_WIDTH, .h = DEW_HEIGHT, .stride = DEW_WIDTH * 4,
+    },
+    .data_size = sizeof(dew_pixels), .data = (const uint8_t *)dew_pixels,
 };
 
 static struct {
@@ -86,6 +122,23 @@ static struct {
     lv_obj_t *selected;
     blob_color_t color;
 } appearance;
+
+static struct {
+    lv_obj_t *menu, *status, *food, *prop_shadow, *play_label;
+    lv_obj_t *bubbles[WASH_BUBBLES];
+    lv_point_t dew;
+    care_action_t action;
+    uint32_t started, needs_tick;
+    int hunger, happiness, bond, cleanliness;
+} care = { .hunger = 20, .happiness = 75, .cleanliness = 100 };
+
+static struct {
+    lv_obj_t *image;
+    lv_point_t position, from, target, home;
+    uint32_t roll_start, roll_ms;
+    int spin, drawn_spin, radius;
+    ball_phase_t phase;
+} play = { .drawn_spin = 360 };
 
 static struct {
     lv_obj_t *image;
@@ -169,12 +222,133 @@ static void set_destination(lv_point_t target, const char *reason, bool dash, bo
     ESP_LOGI(TAG, "roam: %s %d,%d", reason, (int)pet.target.x, (int)pet.target.y);
 }
 
+static void draw_prop_shadow(lv_point_t point, int scale)
+{
+    lv_image_set_scale(care.prop_shadow, scale);
+    lv_obj_set_pos(care.prop_shadow, point.x - SHADOW_W / 2, point.y - SHADOW_H / 2);
+}
+
+static void draw_ball(void)
+{
+    const int scale = scale_at(play.position.y);
+    play.radius = BEACH_BALL_SIZE * scale / (2 * LV_SCALE_NONE);
+    draw_prop_shadow(play.position, scale * 3 / 5);
+    lv_obj_set_pos(play.image, play.position.x - BEACH_BALL_SIZE / 2,
+                   play.position.y - BEACH_BALL_SIZE);
+    lv_image_set_scale(play.image, scale);
+    if (play.drawn_spin != play.spin) {
+        beach_ball_render(ball_pixels, play.spin);
+        lv_obj_invalidate(play.image);
+        play.drawn_spin = play.spin;
+    }
+}
+
+static void roll_ball(lv_point_t target, ball_phase_t phase, uint32_t now)
+{
+    play.from = play.position;
+    play.target = target;
+    play.roll_start = now;
+    const int distance = LV_MAX(abs(target.x - play.from.x), abs(target.y - play.from.y));
+    play.roll_ms = 240 + 3 * distance;
+    play.phase = phase;
+}
+
+static void send_ball(uint32_t now)
+{
+    const int side = pet.position.x < play.home.x ? 1 : -1;
+    const lv_point_t target = {play.home.x + side * 94, play.home.y - 65};
+    roll_ball(enclosure_ground(current_enclosure(), target), BALL_OUTBOUND, now);
+    show_thought("I can catch it!", now);
+}
+
+static void advance_ball(uint32_t now)
+{
+    if (care.action != CARE_PLAY || (play.phase != BALL_OUTBOUND && play.phase != BALL_RETURNING)) {
+        return;
+    }
+    const uint32_t elapsed = LV_MIN(now - play.roll_start, play.roll_ms);
+    const int phase = elapsed * PROGRESS_MAX / play.roll_ms;
+    const int remaining = PROGRESS_MAX - phase;
+    const int progress = PROGRESS_MAX - remaining * remaining / PROGRESS_MAX;
+    const lv_point_t next = {
+        play.from.x + (play.target.x - play.from.x) * progress / PROGRESS_MAX,
+        play.from.y + (play.target.y - play.from.y) * progress / PROGRESS_MAX,
+    };
+    play.spin = (play.spin + 4 * (next.x - play.position.x) + 2 * (next.y - play.position.y)) % 360;
+    play.position = next;
+    draw_ball();
+    if (elapsed < play.roll_ms) {
+        return;
+    }
+    if (play.phase == BALL_RETURNING) {
+        play.phase = BALL_READY;
+        ESP_LOGI(TAG, "play: ball ready %d,%d", (int)play.position.x, (int)play.position.y);
+        show_thought("Your turn! Tap the ball.", now);
+    } else {
+        const int offset = play.position.x < play.home.x ? 15 : -15;
+        set_destination((lv_point_t){play.position.x + offset, play.position.y + 4},
+                        "play", true, false);
+        play.phase = BALL_CHASING;
+    }
+}
+
+static void end_care(void)
+{
+    if (care.action == CARE_NONE) {
+        return;
+    }
+    if (care.action == CARE_PLAY) {
+        pet.travel_ms = 0;
+        pet.phase_start = lv_tick_get();
+        pet.pause_ms = 600;
+        lv_label_set_text_static(care.play_label, "Play");
+    }
+    care.action = CARE_NONE;
+    lv_obj_add_flag(care.food, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(play.image, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < WASH_BUBBLES; i++) {
+        lv_obj_add_flag(care.bubbles[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void show_care_status(void)
+{
+    lv_label_set_text_fmt(care.status, "Hunger %d    Happy %d    Clean %d",
+                          care.hunger, care.happiness, care.cleanliness);
+    lv_label_set_text_static(care.play_label, care.action == CARE_PLAY ? "Stop" : "Play");
+}
+
+static void report_care(const char *action)
+{
+    ESP_LOGI(TAG, "care: %s hunger=%d happiness=%d bond=%d cleanliness=%d energy=%d",
+             action, care.hunger, care.happiness, care.bond, care.cleanliness, pet.energy);
+}
+
+static void advance_needs(uint32_t now)
+{
+    const int minutes = (now - care.needs_tick) / NEEDS_MINUTE_MS;
+    if (minutes == 0) {
+        return;
+    }
+    care.needs_tick += minutes * NEEDS_MINUTE_MS;
+    care.hunger = LV_MIN(100, care.hunger + minutes);
+    care.cleanliness = LV_MAX(0, care.cleanliness - minutes);
+    if (!lv_obj_has_flag(care.menu, LV_OBJ_FLAG_HIDDEN)) {
+        show_care_status();
+    }
+}
+
 static void settle(uint32_t now, bool tired)
 {
     pet.rest_start = now;
     pet.resting = true;
     pet.walks_until_sit = lv_rand(2, 4);
-    show_thought(tired ? "I could use a rest." : current_enclosure()->rest_thought, now);
+    const char *thought = tired ? "I could use a rest." :
+                          care.hunger >= 70 ? "I could use a snack." :
+                          care.cleanliness <= 45 ? "A rinse would feel good." :
+                          current_enclosure()->rest_thought;
+    show_thought(thought, now);
     ESP_LOGI(TAG, "rest: sitting %d,%d", (int)pet.position.x, (int)pet.position.y);
 }
 
@@ -221,6 +395,20 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
         pet.pause_ms = lv_rand(600, 1100);
         elapsed = 0;
         ESP_LOGI(TAG, "roam: reached %d,%d", (int)pet.position.x, (int)pet.position.y);
+        if (care.action == CARE_PLAY && play.phase == BALL_CHASING) {
+            care.happiness = LV_MIN(100, care.happiness + 12);
+            care.bond = LV_MIN(100, care.bond + 4);
+            care.cleanliness = LV_MAX(0, care.cleanliness - 15);
+            roll_ball(play.home, BALL_RETURNING, now);
+            report_care("play");
+            if (!lv_obj_has_flag(care.menu, LV_OBJ_FLAG_HIDDEN)) {
+                show_care_status();
+            }
+        }
+        if (care.action == CARE_FEED) {
+            care.started = now;
+            pet.pause_ms = CARE_MS + 450;
+        }
         if (pet.exploring && --pet.walks_until_sit == 0) {
             settle(now, pet.energy <= 24);
         }
@@ -236,7 +424,7 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
         }
         return;
     }
-    if (!pet.travel_ms && elapsed >= pet.pause_ms) {
+    if (care.action == CARE_NONE && !pet.travel_ms && elapsed >= pet.pause_ms) {
         if (pet.energy <= 24) {
             settle(now, true);
             return;
@@ -268,6 +456,59 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
 
 static bool select_enclosure(unsigned index);
 
+static void animate_care(blob_pose_t *pose, uint32_t now)
+{
+    const uint32_t age = now - care.started;
+    if (care.action == CARE_PLAY) {
+        const uint32_t nudge = now - play.roll_start;
+        if (play.phase == BALL_RETURNING && nudge < 220) {
+            pose->yaw = pet.heading;
+            pose->reach = lv_trigo_sin(nudge * 180 / 220) * 6 / LV_TRIGO_SIN_MAX;
+        }
+        return;
+    }
+    if (care.action == CARE_FEED) {
+        const bool drinking = pet.travel_ms == 0;
+        if (drinking && age >= CARE_MS) {
+            care.hunger = LV_MAX(0, care.hunger - 25);
+            end_care();
+            show_thought("That was refreshing!", now);
+            report_care("feed");
+            if (!lv_obj_has_flag(care.menu, LV_OBJ_FLAG_HIDDEN)) {
+                show_care_status();
+            }
+            return;
+        }
+        const int base_scale = scale_at(care.dew.y);
+        const int sip = drinking ? LV_MAX(0, (int)age - 230) : 0;
+        const int scale = LV_MAX(12, base_scale * (CARE_MS - 230 - sip) / (CARE_MS - 230));
+        const int fall = drinking ? 200 : LV_MIN(200, (int)age);
+        const int lift = 23 * (40000 - fall * fall) / 40000;
+        lv_obj_set_pos(care.food, care.dew.x - DEW_WIDTH / 2, care.dew.y - DEW_HEIGHT - lift);
+        lv_image_set_scale(care.food, scale);
+        draw_prop_shadow(care.dew, scale * 2 / 5);
+        if (drinking) {
+            pose->yaw = pet.heading;
+            pose->bite = 2 + (age / 120) % 3;
+        }
+        return;
+    }
+    if (care.action == CARE_CLEAN) {
+        if (age >= CARE_MS) {
+            end_care();
+            return;
+        }
+        pose->yaw = 0;
+        pose->bank = lv_trigo_sin(age * 540 / CARE_MS) * 4 / LV_TRIGO_SIN_MAX;
+        for (int i = 0; i < WASH_BUBBLES; i++) {
+            const int rise = ((int)age + i * 260) % CARE_MS;
+            lv_obj_set_pos(care.bubbles[i], pet.position.x + (i - 1) * 38,
+                           pet.position.y - 17 - rise / 13);
+            lv_obj_set_style_opa(care.bubbles[i], 255 - rise * 150 / CARE_MS, 0);
+        }
+    }
+}
+
 static void wander(lv_timer_t *timer)
 {
     (void)timer;
@@ -284,6 +525,7 @@ static void wander(lv_timer_t *timer)
 #endif
 
     const uint32_t now = lv_tick_get();
+    advance_needs(now);
     const unsigned buttons = board_io_take_presses();
     if (buttons & BOARD_BOOT_PRESSED) {
         ESP_LOGI(TAG, "button: BOOT");
@@ -297,6 +539,7 @@ static void wander(lv_timer_t *timer)
     const int wave = attention_wave(now, &wave_started, &direct_gaze);
     blob_pose_t pose = {0};
     if (wave_started) {
+        end_care();
         pet.travel_ms = 0;
         pet.resting = false;
         show_thought("Hi, I see you!", now);
@@ -318,19 +561,22 @@ static void wander(lv_timer_t *timer)
             ESP_LOGI(TAG, "attention: wave ended");
         }
         walk_pose(&pose, now);
+        advance_ball(now);
     }
     if (direct_gaze) {
         pose.yaw = 0;
     }
+    animate_care(&pose, now);
 
     if (pet.reacting) {
         const uint32_t age = now - pet.reaction_start;
         pet.reacting = age < PET_REACTION_MS;
-        if (pet.reacting && wave < 0 && !pet.resting) {
+        if (pet.reacting && wave < 0 && !pet.resting && care.action == CARE_NONE) {
             pose.reach = 8 * lv_trigo_sin(age * 180 / PET_REACTION_MS) / LV_TRIGO_SIN_MAX;
         }
     }
-    const int desired_sit = pet.resting ? BLOB_SIT_MAX : 0;
+    const bool drinking = care.action == CARE_FEED && pet.travel_ms == 0;
+    const int desired_sit = pet.resting || drinking ? BLOB_SIT_MAX : 0;
     pet.sit += LV_CLAMP(-1, desired_sit - pet.sit, 1);
     pose.sit = pet.sit;
     const int turn = (pose.yaw - pet.pose.yaw + 540) % 360 - 180;
@@ -358,6 +604,25 @@ static void habitat_tapped(lv_event_t *event)
     }
     lv_point_t point;
     lv_indev_get_point(input, &point);
+    if (care.action == CARE_PLAY) {
+        const int dx = point.x - play.position.x;
+        const int dy = point.y - (play.position.y - play.radius);
+        const int hit = play.radius + 6;
+        if (play.phase == BALL_READY && dx * dx + dy * dy <= hit * hit) {
+            const uint32_t now = lv_tick_get();
+            if (pet.energy <= 12) {
+                end_care();
+                show_thought("I could use a rest.", now);
+                return;
+            }
+            ESP_LOGI(TAG, "play: tap %d,%d", (int)point.x, (int)point.y);
+            send_ball(now);
+        }
+        return;
+    }
+    if (care.action != CARE_NONE) {
+        return;
+    }
     const int x = (point.x - pet.position.x) * LV_SCALE_NONE / pet.scale + BLOB_WIDTH / 2;
     const int y = (point.y - pet.position.y) * LV_SCALE_NONE / pet.scale + BLOB_FEET_Y;
     if (x >= 0 && x < BLOB_WIDTH && y >= 0 && y < BLOB_HEIGHT &&
@@ -391,11 +656,13 @@ static bool select_enclosure(unsigned index)
     lv_image_set_src(habitat.scene, image);
     const enclosure_t *place = current_enclosure();
     lv_obj_set_style_image_recolor(pet.shadow, lv_color_hex(place->ground_shadow), 0);
+    lv_obj_set_style_image_recolor(care.prop_shadow, lv_color_hex(place->ground_shadow), 0);
     for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
         lv_obj_set_state(habitat.tabs[i], LV_STATE_CHECKED, i == index);
         lv_obj_set_style_text_color(lv_obj_get_child(habitat.tabs[i], 0),
                                     lv_color_hex(i == index ? 0xF1FFFF : 0x153B45), 0);
     }
+    end_care();
     pet.position = place->spawn;
     pet.phase_start = lv_tick_get();
     pet.pause_ms = 1900;
@@ -404,6 +671,7 @@ static bool select_enclosure(unsigned index)
     pet.walks_until_sit = 1;
     pet.resting = false;
     pet.tapped = false;
+    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
@@ -531,6 +799,7 @@ static void toggle_colors(lv_event_t *event)
 {
     (void)event;
     const bool hidden = lv_obj_has_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN, !hidden);
 }
 
@@ -590,6 +859,148 @@ static void make_color_picker(lv_obj_t *screen)
     }
 }
 
+static void toggle_care(lv_event_t *event)
+{
+    (void)event;
+    const bool hidden = lv_obj_has_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
+    if (hidden) {
+        show_care_status();
+    }
+    lv_obj_set_flag(care.menu, LV_OBJ_FLAG_HIDDEN, !hidden);
+}
+
+static void choose_care(lv_event_t *event)
+{
+    const care_action_t action = (uintptr_t)lv_event_get_user_data(event);
+    const uint32_t now = lv_tick_get();
+    if (care.action == CARE_PLAY) {
+        end_care();
+        care.started = 0;
+        if (action == CARE_PLAY) {
+            lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+    }
+    if (care.action != CARE_NONE || (care.started && now - care.started < CARE_MS)) {
+        return;
+    }
+    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
+    if (action == CARE_PLAY && pet.energy <= 12) {
+        show_thought("I could use a rest.", now);
+        return;
+    }
+    care.action = action;
+    care.started = now;
+    pet.tapped = false;
+    if (action == CARE_PLAY) {
+        const enclosure_t *place = current_enclosure();
+        play.home = enclosure_ground(place, (lv_point_t){place->spawn.x, place->spawn.y + 34});
+        play.position = play.home;
+        play.spin = 0;
+        pet.travel_ms = 0;
+        pet.resting = false;
+        draw_ball();
+        lv_obj_remove_flag(play.image, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
+        send_ball(now);
+        return;
+    }
+
+    pet.travel_ms = 0;
+    pet.resting = false;
+    pet.phase_start = now;
+    pet.pause_ms = CARE_MS + 450;
+    if (action == CARE_FEED) {
+        const int side = pet.position.x < ENCLOSURE_PIXELS / 2 ? 1 : -1;
+        const lv_point_t drop = {pet.position.x + side * 64, pet.position.y + 12};
+        care.dew = enclosure_ground(current_enclosure(), drop);
+        set_destination((lv_point_t){care.dew.x - side * 13, care.dew.y + 3}, "feed", false, false);
+        animate_care(&(blob_pose_t){0}, now);
+        lv_obj_remove_flag(care.food, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
+        show_thought("A golden drop!", now);
+    } else {
+        care.cleanliness = 100;
+        for (int i = 0; i < WASH_BUBBLES; i++) {
+            lv_obj_remove_flag(care.bubbles[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        show_thought("Fresh and clean!", now);
+        report_care("clean");
+    }
+}
+
+static lv_obj_t *care_prop(lv_obj_t *screen, uint32_t pearl, uint32_t tint, int size)
+{
+    lv_obj_t *prop = lv_obj_create(screen);
+    aqua_glass(prop, lv_color_hex(pearl), lv_color_hex(tint), LV_RADIUS_CIRCLE);
+    lv_obj_set_size(prop, size, size);
+    lv_obj_add_flag(prop, LV_OBJ_FLAG_HIDDEN);
+    return prop;
+}
+
+static lv_obj_t *care_button(lv_obj_t *parent, const char *text, int width)
+{
+    lv_obj_t *button = lv_button_create(parent);
+    aqua_glass(button, lv_color_hex(0xF2FFFF), lv_color_hex(0x98DBE6), LV_RADIUS_CIRCLE);
+    lv_obj_set_size(button, width, 46);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(label(button, text, 0x153B45));
+    return button;
+}
+
+static lv_obj_t *care_image(lv_obj_t *screen, const lv_image_dsc_t *sprite)
+{
+    lv_obj_t *image = lv_image_create(screen);
+    lv_image_set_src(image, sprite);
+    lv_image_set_pivot(image, sprite->header.w / 2, sprite->header.h);
+    lv_obj_remove_flag(image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(image, LV_OBJ_FLAG_HIDDEN);
+    return image;
+}
+
+static void make_care_menu(lv_obj_t *screen)
+{
+    care.prop_shadow = make_ground_shadow(screen);
+    lv_obj_set_style_image_opa(care.prop_shadow, LV_OPA_50, 0);
+    lv_obj_add_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
+    dew_render(dew_pixels);
+    care.food = care_image(screen, &dew_image);
+    play.image = care_image(screen, &ball_image);
+    for (int i = 0; i < WASH_BUBBLES; i++) {
+        care.bubbles[i] = care_prop(screen, 0xF0FFFF, 0x76CFE3, 10 + 3 * i);
+    }
+
+    lv_obj_t *button = care_button(screen, "Care", 102);
+    lv_obj_align(button, LV_ALIGN_TOP_LEFT, 40, 36);
+    lv_obj_add_event_cb(button, toggle_care, LV_EVENT_CLICKED, NULL);
+
+    care.menu = lv_obj_create(screen);
+    aqua_glass(care.menu, lv_color_hex(0x6AB6C3), lv_color_hex(0x226377), 22);
+    lv_obj_set_size(care.menu, lv_pct(76), 94);
+    lv_obj_align(care.menu, LV_ALIGN_TOP_MID, 0, 90);
+    lv_obj_set_style_pad_all(care.menu, 6, 0);
+    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t *row = lv_obj_create(care.menu);
+    shape(row, 0, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(row, lv_pct(100), 48);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    const char *actions[] = {"Feed", "Play", "Clean"};
+    for (unsigned i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        lv_obj_t *action = care_button(row, actions[i], lv_pct(31));
+        lv_obj_add_event_cb(action, choose_care, LV_EVENT_CLICKED, (void *)(uintptr_t)(CARE_FEED + i));
+        if (CARE_FEED + i == CARE_PLAY) {
+            care.play_label = lv_obj_get_child(action, 0);
+        }
+    }
+    care.status = label(care.menu, "", 0xF1FFFF);
+    lv_obj_set_style_text_font(care.status, &lv_font_montserrat_14, 0);
+    lv_obj_align(care.status, LV_ALIGN_BOTTOM_MID, 0, -7);
+    care.needs_tick = lv_tick_get();
+}
+
 void app_main(void)
 {
     bsp_display_config_t config = BSP_DISPLAY_DEFAULT_CONFIG();
@@ -631,6 +1042,7 @@ void app_main(void)
     make_controls(screen);
     make_bubble(screen);
     make_color_picker(screen);
+    make_care_menu(screen);
     if (select_enclosure(0)) {
         lv_timer_create(wander, 33, NULL);
         ESP_LOGI(TAG, "%s", touch_ready ? "ready: enclosure touch enabled" : "ready: display only");

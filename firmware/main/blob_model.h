@@ -24,7 +24,7 @@ typedef enum {
 
 typedef struct {
     int yaw, bank, arm_swing, reach;
-    int sit, wave;
+    int sit, wave, bite;
     blob_color_t color;
     blob_step_t feet[2];
 } blob_pose_t;
