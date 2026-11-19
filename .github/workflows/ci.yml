@@ -69,7 +69,7 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: ${{ env.IDF_COMPONENT_CACHE_PATH }}
-          key: components-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('firmware/dependencies.lock', 'firmware/main/idf_component.yml') }}
+          key: components-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('firmware/dependencies.lock', 'firmware/dependencies.link.lock', 'firmware/main/idf_component.yml', 'firmware/pet_link/idf_component.yml') }}
 
       - uses: actions/cache@v5
         with:
@@ -130,6 +130,16 @@ jobs:
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py --voice | tee build/sim/voice-budgets.txt
 
+      - name: Build linked firmware and verify docked pet visits
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py --preview --ccache -B build/link -D AEROCUB_PET_LINK=ON build
+          idf.py --preview --ccache -B build/link-sim -D AEROCUB_PET_LINK=ON \
+            -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.link.defaults;sdkconfig.sim.defaults' build
+          git diff --exit-code -- dependencies.link.lock
+          sh sim/pet_link.sh "$AEROCUB_ROM"
+
       - name: Upload emulator reports
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v6
@@ -145,4 +155,6 @@ jobs:
             firmware/build/sim/voice-relay.log
             firmware/build/sim/voice-screen.png
             firmware/build/sim/voice-budgets.txt
+            firmware/build/link-sim/visits.log
+            firmware/build/link-sim/visits-screen.png
           retention-days: 7

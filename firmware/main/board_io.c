@@ -23,6 +23,7 @@ enum {
     AUDIO_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 4,
     AUDIO_SAMPLES = AUDIO_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
     VOICE_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 50,
+    VOICE_CAPTURE_SAMPLES = VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
     VOICE_PACKET_BYTES = 3 + VOICE_FRAMES / 3 * 4,
     VOICE_MAX_PACKETS = 200,
     VOICE_INPUTS_PER_SAMPLE = 6,
@@ -139,13 +140,12 @@ static bool capture_voice(int16_t *clip, char *packet)
     packet[1] = 'A';
     packet[VOICE_PACKET_BYTES - 1] = '\n';
     for (unsigned i = 0; ok && i < VOICE_MAX_PACKETS && (!i || atomic_load(&ai_held)); i++) {
-        if (esp_codec_dev_read(mic, clip, VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS * sizeof(*clip)) != ESP_CODEC_DEV_OK) {
+        if (esp_codec_dev_read(mic, clip, VOICE_CAPTURE_SAMPLES * sizeof(*clip)) != ESP_CODEC_DEV_OK) {
             ok = false;
             break;
         }
         char *dst = packet + 2;
-        for (unsigned frame = 0; frame < VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS;
-             frame += VOICE_INPUTS_PER_SAMPLE) {
+        for (unsigned frame = 0; frame < VOICE_CAPTURE_SAMPLES; frame += VOICE_INPUTS_PER_SAMPLE) {
             const uint16_t sample = voice_sample(clip + frame);
             *dst++ = hex[(sample >> 4) & 15];
             *dst++ = hex[sample & 15];
@@ -262,25 +262,30 @@ static void check_audio(int16_t *clip, int bytes)
 static void audio_worker(void *context)
 {
     (void)context;
-    int16_t *clip = NULL;
-    const int bytes = AUDIO_SAMPLES * sizeof(*clip);
 #if AEROCUB_LOCAL_VOICE
     const int local_samples = speech_init(AUDIO_SAMPLES / VOICE_INPUTS_PER_SAMPLE);
 #endif
 
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!clip) {
-            clip = heap_caps_malloc(bytes + VOICE_PACKET_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (!clip) {
-                ESP_LOGW(TAG, "Audio buffer unavailable");
-                atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
-                atomic_store(&audio_busy, false);
-                continue;
-            }
-        }
         const uint32_t lease = atomic_load(&relay_until);
-        if (lease && before_deadline(lease)) {
+        const bool use_relay = lease && before_deadline(lease);
+        int samples = use_relay ? VOICE_CAPTURE_SAMPLES : AUDIO_SAMPLES;
+#if AEROCUB_LOCAL_VOICE
+        if (!use_relay && local_samples) {
+            samples = local_samples * VOICE_INPUTS_PER_SAMPLE;
+        }
+#endif
+        const size_t bytes = samples * sizeof(int16_t);
+        int16_t *clip = heap_caps_malloc(bytes + (use_relay ? VOICE_PACKET_BYTES : 0),
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!clip) {
+            ESP_LOGW(TAG, "Audio buffer unavailable");
+            atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
+            atomic_store(&audio_busy, false);
+            continue;
+        }
+        if (use_relay) {
             if (!capture_voice(clip, (char *)clip + bytes)) {
                 atomic_fetch_or(&presses, BOARD_VOICE_ERROR);
             }
@@ -301,6 +306,7 @@ static void audio_worker(void *context)
             atomic_fetch_or(&presses, BOARD_AI_PRESSED);
             check_audio(clip, bytes);
         }
+        heap_caps_free(clip);
         atomic_store(&audio_busy, false);
 #if CONFIG_AEROCUB_SIMULATOR
         ESP_LOGI(TAG, "budget: audio_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));

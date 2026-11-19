@@ -114,49 +114,50 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
     return result;
 }
 
-static void triangle(const vertex_t a, const vertex_t b, const vertex_t c, mesh_t mesh)
+static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, mesh_t mesh)
 {
-    const float abx = b.x - a.x;
-    const float aby = b.y - a.y;
-    const float acx = c.x - a.x;
-    const float acy = c.y - a.y;
+    const float abx = b->x - a->x;
+    const float aby = b->y - a->y;
+    const float acx = c->x - a->x;
+    const float acy = c->y - a->y;
     const float area = abx * acy - aby * acx;
     if ((mesh != OPEN_MESH && area > 0.0f) || fabsf(area) < 0.01f) {
         return;
     }
 
-    const int left = (int)render_max(0.0f, render_min(a.x, render_min(b.x, c.x)));
-    const int right = (int)render_min(BLOB_WIDTH - 1, render_max(a.x, render_max(b.x, c.x)));
-    const int top = (int)render_max(0.0f, render_min(a.y, render_min(b.y, c.y)));
-    const int bottom = (int)render_min(BLOB_HEIGHT - 1, render_max(a.y, render_max(b.y, c.y)));
+    const int left = (int)render_max(0.0f, render_min(a->x, render_min(b->x, c->x)));
+    const int right = (int)render_min(BLOB_WIDTH - 1, render_max(a->x, render_max(b->x, c->x)));
+    const int top = (int)render_max(0.0f, render_min(a->y, render_min(b->y, c->y)));
+    const int bottom = (int)render_min(BLOB_HEIGHT - 1, render_max(a->y, render_max(b->y, c->y)));
     const float inverse = 1.0f / area;
-    const float first_dx = left + 0.5f - a.x;
+    const float first_dx = left + 0.5f - a->x;
     const float dv = acy * inverse;
     const float dw = -aby * inverse;
 
     for (int y = top; y <= bottom; y++) {
-        const float dy = y + 0.5f - a.y;
+        const float dy = y + 0.5f - a->y;
         float v = (first_dx * acy - dy * acx) * inverse;
         float w = (abx * dy - aby * first_dx) * inverse;
+        const int row_start = y * BLOB_WIDTH;
         for (int x = left; x <= right; x++, v += dv, w += dw) {
             const float u = 1.0f - v - w;
             if (u < 0.0f || v < 0.0f || w < 0.0f) {
                 continue;
             }
-            const int i = y * BLOB_WIDTH + x;
-            const uint16_t depth = (uint16_t)(128.0f * (u * a.depth + v * b.depth + w * c.depth));
+            const int i = row_start + x;
+            const uint16_t depth = (uint16_t)(128.0f * (u * a->depth + v * b->depth + w * c->depth));
             if (depth <= depth_buffer[i]) {
                 continue;
             }
             depth_buffer[i] = depth;
-            uint32_t r = (uint32_t)render_min(255.0f, u * a.red + v * b.red + w * c.red);
-            uint32_t g = (uint32_t)render_min(255.0f, u * a.green + v * b.green + w * c.green);
-            uint32_t blue = (uint32_t)render_min(255.0f, u * a.blue + v * b.blue + w * c.blue);
+            uint32_t r = (uint32_t)render_min(255.0f, u * a->red + v * b->red + w * c->red);
+            uint32_t g = (uint32_t)render_min(255.0f, u * a->green + v * b->green + w * c->green);
+            uint32_t blue = (uint32_t)render_min(255.0f, u * a->blue + v * b->blue + w * c->blue);
             uint32_t alpha = 255;
             if (mesh == SHELL_MESH) {
-                alpha = (uint32_t)render_min(255.0f, u * a.alpha + v * b.alpha + w * c.alpha);
+                alpha = (uint32_t)render_min(255.0f, u * a->alpha + v * b->alpha + w * c->alpha);
                 const uint32_t under = frame[i];
-                if ((under >> 24) == 255) {
+                if (alpha < 255 && (under >> 24) == 255) {
                     const uint32_t rest = 255 - alpha;
                     r = (r * alpha + ((under >> 16) & 255) * rest) / 255;
                     g = (g * alpha + ((under >> 8) & 255) * rest) / 255;
@@ -173,8 +174,8 @@ static void join_rings(const vertex_t first[SIDES], const vertex_t second[SIDES]
 {
     for (int i = 0; i < SIDES; i++) {
         const int next = (i + 1) % SIDES;
-        triangle(first[i], second[i], second[next], mesh);
-        triangle(first[i], second[next], first[next], mesh);
+        triangle(&first[i], &second[i], &second[next], mesh);
+        triangle(&first[i], &second[next], &first[next], mesh);
     }
 }
 
@@ -243,7 +244,7 @@ static void face_oval(float x, float y, float width, float height)
     for (int i = 1; i <= SIDES; i++) {
         const int slot = i % SIDES;
         const vertex_t next = face_point(x + width * circle_x[slot], y + height * circle_z[slot]);
-        triangle(center, last, next, OPEN_MESH);
+        triangle(&center, &last, &next, OPEN_MESH);
         last = next;
     }
 }

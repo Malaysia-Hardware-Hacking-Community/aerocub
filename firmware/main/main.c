@@ -15,6 +15,9 @@
 #include "enclosure.h"
 #include "esp_log.h"
 #include "lvgl.h"
+#if AEROCUB_PET_LINK
+#include "pet_link.h"
+#endif
 
 #if CONFIG_AEROCUB_SIMULATOR
 #include "esp_heap_caps.h"
@@ -48,8 +51,8 @@ enum {
     CARE_MS = 1100,
     NEEDS_MINUTE_MS = 60000,
     WASH_BUBBLES = 3,
-    DISPLAY_REFRESH_MS = 16,
-    TOUCH_POLL_MS = 12,
+    DISPLAY_REFRESH_MS = 12,
+    TOUCH_POLL_MS = 8,
     THOUGHT_MS = 2800,
     VOICE_THOUGHT_MS = 5500,
     COMPACT_BLOB_WIDTH = 120,
@@ -574,6 +577,55 @@ static void animate_care(blob_pose_t *pose, uint32_t now)
     }
 }
 
+static int wave_reach(int phase)
+{
+    const int fade = LV_MIN(12, LV_MIN(phase, 180 - phase));
+    return (10 + 2 * lv_trigo_sin(phase * 8) / LV_TRIGO_SIN_MAX) * fade / 12;
+}
+
+#if AEROCUB_PET_LINK
+static void greet_neighbor(blob_pose_t *pose, uint32_t now, bool human_greeting)
+{
+    enum { VISIT_THOUGHT_MS = 2200 };
+    static uint32_t wave_at;
+    static bool waving;
+    const unsigned events = pet_link_take_events();
+    const char *thought = NULL;
+    if (events & PET_LINK_LEFT) {
+        waving = false;
+        thought = "See you later!";
+        ESP_LOGI(TAG, "neighbor: left");
+    }
+    if (events & PET_LINK_JOINED) {
+        care.happiness = LV_MIN(100, care.happiness + 6);
+        thought = "A neighbor came to visit!";
+        ESP_LOGI(TAG, "neighbor: joined");
+    }
+    if (events & PET_LINK_SENT) {
+        thought = "I waved to my neighbor!";
+        ESP_LOGI(TAG, "neighbor: sent");
+    }
+    if (events & PET_LINK_RECEIVED) {
+        thought = "My neighbor says hi!";
+        ESP_LOGI(TAG, "neighbor: greeted");
+    }
+    if (thought && (pet.bubble_ms != VOICE_THOUGHT_MS || now - pet.bubble_start >= pet.bubble_ms)) {
+        set_thought(thought, now, VISIT_THOUGHT_MS);
+    }
+    if (events & (PET_LINK_JOINED | PET_LINK_SENT | PET_LINK_RECEIVED)) {
+        wave_at = now;
+        waving = true;
+    }
+    if (waving) {
+        const uint32_t age = now - wave_at;
+        waving = age < 1100;
+        if (waving && !human_greeting && care.action == CARE_NONE) {
+            pose->wave = wave_reach(age * 180 / 1100);
+        }
+    }
+}
+#endif
+
 static void wander(lv_timer_t *timer)
 {
     (void)timer;
@@ -605,6 +657,9 @@ static void wander(lv_timer_t *timer)
                 answer_voice(intent, now);
             }
 #if CONFIG_AEROCUB_SIMULATOR
+#if AEROCUB_PET_LINK
+            pet_link_mock_input(samples[i]);
+#endif
             if (samples[i] == '+' || samples[i] == '-') {
                 aerocub_report_direct_gaze(samples[i] == '+');
             } else if (samples[i] == '?') {
@@ -637,9 +692,8 @@ static void wander(lv_timer_t *timer)
         show_thought("Hi, I see you!", now);
     }
     if (wave >= 0) {
-        const int fade = LV_MIN(12, LV_MIN(wave, 180 - wave));
         if (abs(pet.pose.yaw) <= 12 && pet.sit <= 2) {
-            pose.wave = (10 + 2 * lv_trigo_sin(wave * 8) / LV_TRIGO_SIN_MAX) * fade / 12;
+            pose.wave = wave_reach(wave);
         }
         if (pose.wave && !pet.waving) {
             pet.waving = true;
@@ -667,6 +721,9 @@ static void wander(lv_timer_t *timer)
             pose.reach = 8 * lv_trigo_sin(age * 180 / PET_REACTION_MS) / LV_TRIGO_SIN_MAX;
         }
     }
+#if AEROCUB_PET_LINK
+    greet_neighbor(&pose, now, wave >= 0 || direct_gaze);
+#endif
     const bool drinking = care.action == CARE_FEED && pet.travel_ms == 0;
     const int desired_sit = pet.resting || drinking ? BLOB_SIT_MAX : 0;
     pet.sit += LV_CLAMP(-1, desired_sit - pet.sit, 1);
@@ -678,6 +735,9 @@ static void wander(lv_timer_t *timer)
 
 static void pet_tapped(void)
 {
+#if AEROCUB_PET_LINK
+    pet_link_greet();
+#endif
     pet.happy = !pet.happy;
     pet.reacting = true;
     pet.reaction_start = lv_tick_get();
@@ -1141,6 +1201,9 @@ void app_main(void)
     }
     bsp_display_unlock();
     board_io_start();
+#if AEROCUB_PET_LINK
+    pet_link_start();
+#endif
 #if CONFIG_AEROCUB_SIMULATOR
     ESP_LOGI(TAG, "budget: main_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
