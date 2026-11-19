@@ -1,6 +1,11 @@
 .DS_Store
 .env
 .env.*
+__pycache__/
+.venv/
+.egm/
+/CLAUDE.local.md
+/.claude/settings.local.json
 /firmware/build/
 /firmware/managed_components/
 /firmware/sdkconfig

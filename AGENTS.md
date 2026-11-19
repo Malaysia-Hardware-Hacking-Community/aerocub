@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guide for coding agents working in this repo. Read this before you change anything.
+Shared instructions for agents working on Aerocub. Read this before changing the repository, regardless of the harness or model you use.
 
 ## Project
 
-**aerocub**: our entry for the Physical AI Hackathon Malaysia 2026 (Kuala Lumpur, Sat 28 Nov 2026, run by Agora with Espressif, AWS and GEMOK as partners). The theme is voice-driven Physical AI: conversational AI running on real hardware.
+**Aerocub** is our entry for the Physical AI Hackathon Malaysia 2026 in Kuala Lumpur on Saturday, 28 November. Agora runs the event with Espressif, AWS, and GEMOK as partners. The theme is voice-driven Physical AI on real hardware.
 
 **The idea:** a Tamagotchi-style virtual pet that lives on an ESP-Mosaico and learns from its surroundings. It senses the room and how it is handled, keeps needs and a mood that change over time, talks with its owner by voice, and slowly picks up habits from what it observes: when the owner is around, how loud the room usually is, how often it gets played with.
 
@@ -50,23 +50,32 @@ Sources: [Espressif user guide](https://docs.espressif.com/projects/esp-dev-kits
   If the first flash fails: power off, hold BOOT, power on (ROM download mode). The board can also be flashed from the browser Firmware Update page.
 - Use the [esp32sim smoke test](docs/bring-up.md#emulate-the-board) for the shared BSP display, touch, buttons, motor, and audio. esp32sim models CoreBoard V1.2. Wokwi also offers a separate Mosaico board model.
 
-## Likely software pieces
+## Repository map
 
-The display and touch baseline is in `firmware/`. Implementation details and acceptance checks for each feature are in the [feature design](docs/features.md).
+- [Repository layout](README.md#repository-layout) maps the firmware, emulator, optional components, and voice relay.
+- [Bring-up guide](docs/bring-up.md) covers the pinned toolchain, build profiles, and validation commands.
+- [Feature design](docs/features.md) describes current features and planned work.
+- [Contributor guide](CONTRIBUTING.md) covers issues, pull requests, harness setup, and worktree handoffs.
 
-- **Pet core** (on device): needs (hunger, energy, happiness, bond) that decay over time, a mood state machine driven by sensor events, and state saved to NAND so the pet survives a reboot.
-- **Senses** (on device): IMU gestures, touch gestures, mic loudness/activity, battery level, time of day, and optionally BLE presence and the camera module.
-- **Learning:** start with simple stats on device (running averages per hour of day: activity, noise, interaction). These shape the pet's routine and moods. Send summaries to the cloud LLM as memory. On-device ML is a stretch goal.
-- **Voice:** Agora's Conversational AI (the host's stack) for real-time voice chat. An LLM through AWS (for example Bedrock) is the pet's brain and personality. Push-to-talk on GPIO7.
-- **Face/UI:** Three selectable 2.5D enclosures with a 3D pet that walks, dashes, sits where it chooses, and shows thoughts. The wave accepts confirmed gaze observations, with scripted input in the simulator.
-- **Backend** (optional): a small service that holds API keys, joins the Agora channel, and stores the pet's long-term memory.
+## Shared workflow
 
-Planned layout (create folders when they are first needed): `firmware/` for the ESP-IDF project, `server/` for any backend, `docs/` for notes and demo material.
+- Before editing, record the starting commit and existing changes. Coordinate concurrent writers through separate branches and worktrees. Include the issue, worktree, branch, and verification status when handing off work.
+- Restore failing checks before starting unrelated improvements. Record the commit, first failing step, and error. Reproduce it with the workflow’s pinned tools and build profile where possible. Fix the cause and rerun the affected checks at their existing limits.
+- Before changing performance-sensitive firmware, record the baseline commit, hardware or emulator, tool versions, and measurement command. Compare the same scenario and environment after the change. Label local, hosted, and physical-board results with the environment that produced them.
+- Test every affected build profile. Record whether you tested on two physical kits for docking changes. [CI definition](.github/workflows/ci.yml) · [Local checks](docs/bring-up.md#continuous-integration)
+
+## Codex CLI workflow
+
+This section applies to work in Codex CLI.
+
+EGM artifact directory: .egm
+
+- Use EGM for changes with material behavior, resource, or hardware trade-offs. Write a brief with the goal, affected profiles, and acceptance checks. Give a Goldfish reviewer the brief or complete diff and explicitly selected files without parent conversation turns. Resolve material findings against code or test evidence. Record which reviewer completed and any unverified behavior.
+- Use the installed EGM skills and the [Codex CLI contributor workflow](CONTRIBUTING.md#codex-cli-and-egm) for setup, skill selection, and review. Save working briefs and reports under `.egm/`.
 
 ## Rules
 
 - Secrets (Wi-Fi credentials, Agora app ID and certificate, AWS keys) go in git-ignored files such as `.env` or `sdkconfig.defaults.local`, never in tracked files or `sdkconfig`. Before you commit, check the diff for keys.
 - Test on the real board before you call firmware work done: flash it, watch the monitor output, and confirm the behaviour on the device. If no board was available, say so in the PR.
 - Keep hardware facts in this file only. When a fact changes (revision, pin, address), edit the table above instead of adding notes elsewhere.
-- Contribution flow, branches and commit style: [CONTRIBUTING.md](CONTRIBUTING.md).
 - `README.md` will be rewritten for the submission. Leave it alone unless you are asked to change it.
