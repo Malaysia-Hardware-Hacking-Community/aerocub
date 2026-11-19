@@ -74,12 +74,14 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 
 - Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
 - The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
-- Use a small text badge for **Listening**, **Thinking**, **Speaking**, or **Offline** once voice lands.
+- The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
 ### Voice and optional backend
 
 The optional board build uses ESP-SR MultiNet7 to recognize configured English phrases on the ESP32-S31. The USB PocketSphinx relay provides the same pet topics and runs in the emulator. Both paths send a recognized topic to the firmware, which selects a reply from live pet state and displays it in the thought bubble. The CI voice test exercises the relay path from an I2S microphone fixture to the displayed reply. [Voice setup](bring-up.md#talk-to-the-pet)
+
+The following behavior and targets apply to the planned cloud conversation and audio playback.
 
 - Press starts a half-duplex turn and immediately shows **Listening**. Release or a ten-second hold ends capture and shows **Thinking**. First received audio starts **Speaking**. Ignore new presses during thinking or playback. Successful playback returns to idle. Disconnect or five seconds without a response shows **Offline** with a local reaction. Keep a session warm during the demo to avoid paying connection setup latency on each press.
 - Verify that the Agora transport SDK links on the S31 and can stream both ways before selecting it for the board. The published ESP32 reference demonstrates S3 support. If S31 transport is unavailable, prove a laptop relay that carries board audio into Agora through a supported client. Keep provider credentials on the relay or service, and give the board a short-lived session token. Configure Agora’s Bedrock integration and keep raw audio and conversation logs out of persistent pet memory. [Agora ESP32 reference](https://github.com/AgoraIO-Community/ag-iot-callkit-esp32-demo) · [Agora’s Bedrock integration](https://docs.agora.io/en/ai/platform/models/llm/amazon)
