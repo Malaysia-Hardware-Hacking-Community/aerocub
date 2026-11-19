@@ -24,3 +24,9 @@
 20.8 uart0 -
 21.2 press ai 180
 23.4 press boot 180
+24.23 touch 389 59 1
+24.42 touch 389 59 0
+24.80 touch 284 121 1
+24.99 touch 284 121 0
+25.30 touch 224 409 1
+25.50 touch 224 409 0

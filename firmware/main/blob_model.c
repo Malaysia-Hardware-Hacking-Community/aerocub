@@ -41,10 +41,17 @@ static const shell_ring_t shell_rings[] = {
 
 enum { SHELL_RINGS = sizeof(shell_rings) / sizeof(shell_rings[0]) };
 
+static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
+    [BLOB_MINT] = {0.17f, 0.29f, -0.42f},
+    [BLOB_LILAC] = {0.86f, -0.25f, 0.02f},
+    [BLOB_PEACH] = {1.29f, 0.04f, -0.54f},
+};
+
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
 static uint32_t *frame;
 static float yaw_cos, yaw_sin, bank_cos, bank_sin;
 static float body_height_scale;
+static blob_color_t color;
 static int foot_x, foot_y;
 static float circle_x[SIDES], circle_z[SIDES];
 static float latitude_y[LATITUDES + 1], latitude_radius[LATITUDES + 1];
@@ -92,6 +99,13 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
         result.red = 29.0f + 50.0f * light + 136.0f * highlight;
         result.green = 122.0f + 68.0f * light + 51.0f * highlight + 13.0f * rim;
         result.blue = 151.0f + 59.0f * light + 34.0f * highlight + 11.0f * rim;
+    }
+    if (material != FACE && color != BLOB_AQUA) {
+        const vec3_t shift = color_shifts[color];
+        const float saturation = fmaxf(0.0f, result.blue - result.red);
+        result.red += shift.x * saturation;
+        result.green += shift.y * saturation;
+        result.blue += shift.z * saturation;
     }
     return result;
 }
@@ -286,6 +300,7 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose)
         geometry_ready = true;
     }
     frame = pixels;
+    color = (unsigned)pose.color < BLOB_COLOR_COUNT ? pose.color : BLOB_AQUA;
     memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
     memset(depth_buffer, 0, sizeof(depth_buffer));
     yaw_cos = cosf(pose.yaw * 0.0174533f);

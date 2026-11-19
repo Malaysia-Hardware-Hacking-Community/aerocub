@@ -15,7 +15,7 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/smoke.log
-if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 25 \
+if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 26.5 \
     --i2s-tone 0:900:0.25 --wav "$build/audio.wav" \
     --tft-png "$build/screen.png" >"$log" 2>&1; then
     cat "$log" >&2
@@ -30,7 +30,8 @@ touch: curious' ] ||
     [ "$places" != 'Meadow
 Lagoon
 Glasshouse
-Meadow' ] ||
+Meadow
+Lagoon' ] ||
     ! grep -Fq 'aerocub: roam: exploring ' "$log" ||
     ! grep -Fq 'aerocub: roam: guided 295,350' "$log" ||
     ! grep -Fq 'aerocub: roam: reached 295,350' "$log" ||
@@ -50,6 +51,7 @@ Meadow' ] ||
     ! grep -Fq 'aerocub: attention: wave ended' "$log" ||
     ! grep -Fq 'aerocub: button: AI' "$log" ||
     ! grep -Fq 'aerocub: button: BOOT' "$log" ||
+    ! grep -Fq 'aerocub: color: Lilac' "$log" ||
     ! grep -Eq 'aerocub_io: audio: microphone peak [1-9][0-9]{3,}' "$log" ||
     ! grep -Fq 'aerocub_io: audio: speaker playback' "$log" ||
     ! grep -Fq '[emu] mosaico: motor off, 1 starts,' "$log" ||
@@ -71,5 +73,5 @@ with wave.open(sys.argv[1], "rb") as audio:
         raise SystemExit("Speaker capture is silent")
 PY
 
-printf '%s\n' "$events" 'Touch, roaming, simulated gaze, hardware buttons, motor, and audio passed.' \
+printf '%s\n' "$events" 'Touch, roaming, pet colors, simulated gaze, hardware buttons, motor, and audio passed.' \
     "Captures saved to $build/screen.png and $build/audio.wav"

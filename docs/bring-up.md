@@ -4,6 +4,7 @@ The firmware boots into Meadow. Use the bottom tabs to switch between **Meadow**
 
 - Tap the pet to see a thought based on its mood or energy.
 - Tap open ground to send it there. Double-tap the same spot for a dash.
+- Tap **Color** and choose **Aqua**, **Mint**, **Lilac**, or **Peach**. The color follows the pet across enclosures for the session.
 - Let the pet explore on its own. It picks a spot on the floor, sits there for a few seconds, then stands up and resumes exploring.
 
 See the [board guide](../AGENTS.md) for revision and hardware details.
@@ -55,7 +56,7 @@ idf.py --preview -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
 sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf
 ```
 
-The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, roaming, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
+The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, roaming, pet color changes, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
 
 For manual interaction, open [esp32sim in a browser](https://mikroverk.github.io/esp32sim/), configure an ESP-Mosaico machine, and select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and click the pet or the meadow.
 
@@ -66,7 +67,7 @@ sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
   --web 8080 --web-dir /path/to/esp32sim/web --i2s-tone 0:900:0.25
 ```
 
-Click **Enable audio** to hear playback, then press the emulated **AI button** to run the check. The command feeds a continuous test tone into the simulated mic. Use `--mic-wav /path/to/input.wav` in place of `--i2s-tone 0:900:0.25` to feed a recording. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
+The local runner shows the Mosaico's rounded-square display. Click **Enable audio** to hear playback or **Mute audio** to turn it off. Press the emulated **AI button** to run the check. The command feeds a continuous test tone into the simulated mic. Use `--mic-wav /path/to/input.wav` in place of `--i2s-tone 0:900:0.25` to feed a recording. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
 
 The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 

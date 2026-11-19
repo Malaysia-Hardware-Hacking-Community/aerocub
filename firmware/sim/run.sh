@@ -8,8 +8,15 @@ fi
 
 rom=$1
 shift
-build=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)/build/sim
-exec esp32sim-s31 --board mosaico --boot rom --rom "$rom" \
+sim=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+build="$sim/../build/sim"
+set -- esp32sim-s31 --board mosaico --boot rom --rom "$rom" \
     --bootloader "$build/bootloader/bootloader.bin" \
     --ptable "$build/partition_table/partition-table.bin" \
     --app "$build/aerocub.bin" --console uart0 --no-dump "$@"
+for arg do
+    if [ "$arg" = --web ]; then
+        exec python3 "$sim/web.py" "$@"
+    fi
+done
+exec "$@"

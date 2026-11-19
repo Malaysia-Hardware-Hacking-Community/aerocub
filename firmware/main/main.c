@@ -70,6 +70,23 @@ static struct {
     unsigned index;
 } habitat;
 
+static const struct {
+    const char *name;
+    uint32_t swatch;
+} pet_colors[BLOB_COLOR_COUNT] = {
+    [BLOB_AQUA] = {"Aqua", 0x88E3F0},
+    [BLOB_MINT] = {"Mint", 0xA5EBC4},
+    [BLOB_LILAC] = {"Lilac", 0xDAC2F1},
+    [BLOB_PEACH] = {"Peach", 0xFFC6AA},
+};
+
+static struct {
+    lv_obj_t *palette;
+    lv_obj_t *swatch;
+    lv_obj_t *selected;
+    blob_color_t color;
+} appearance;
+
 static struct {
     lv_obj_t *image;
     lv_obj_t *shadow;
@@ -105,6 +122,7 @@ static void show_thought(const char *text, uint32_t now)
 
 static void draw_pet(blob_pose_t pose)
 {
+    pose.color = appearance.color;
     pet.scale = scale_at(pet.position.y);
     lv_image_set_scale(pet.shadow, pet.scale);
     lv_obj_set_pos(pet.shadow, pet.position.x - SHADOW_W / 2 + 2,
@@ -376,7 +394,7 @@ static bool select_enclosure(unsigned index)
     for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
         lv_obj_set_state(habitat.tabs[i], LV_STATE_CHECKED, i == index);
         lv_obj_set_style_text_color(lv_obj_get_child(habitat.tabs[i], 0),
-                                    lv_color_hex(i == index ? 0x153B45 : 0xEAFFFF), 0);
+                                    lv_color_hex(i == index ? 0xF1FFFF : 0x153B45), 0);
     }
     pet.position = place->spawn;
     pet.phase_start = lv_tick_get();
@@ -386,6 +404,7 @@ static bool select_enclosure(unsigned index)
     pet.walks_until_sit = 1;
     pet.resting = false;
     pet.tapped = false;
+    lv_obj_add_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
     draw_pet((blob_pose_t){0});
@@ -439,6 +458,19 @@ static void shape(lv_obj_t *obj, uint32_t color, lv_opa_t opacity, int radius)
     lv_obj_set_style_radius(obj, radius, 0);
 }
 
+static void aqua_glass(lv_obj_t *obj, lv_color_t pearl, lv_color_t tint, int radius)
+{
+    shape(obj, 0, LV_OPA_COVER, radius);
+    lv_obj_set_style_bg_color(obj, pearl, 0);
+    lv_obj_set_style_bg_grad_color(obj, tint, 0);
+    lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_stop(obj, 52, 0);
+    lv_obj_set_style_bg_grad_stop(obj, 230, 0);
+    lv_obj_set_style_border_color(obj, lv_color_hex(0xEEFFFF), 0);
+    lv_obj_set_style_border_opa(obj, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(obj, 1, 0);
+}
+
 static void make_bubble(lv_obj_t *screen)
 {
     pet.bubble_tail = lv_obj_create(screen);
@@ -473,7 +505,7 @@ static void make_controls(lv_obj_t *screen)
     const int available = width - 16;
     const lv_font_t *font = width >= 330 ? &lv_font_montserrat_18 : &lv_font_montserrat_14;
     lv_obj_t *tray = lv_obj_create(screen);
-    shape(tray, 0x092F3E, LV_OPA_90, 25);
+    aqua_glass(tray, lv_color_hex(0x6AB6C3), lv_color_hex(0x226377), 25);
     lv_obj_set_size(tray, width, 50);
     lv_obj_align(tray, LV_ALIGN_BOTTOM_MID, 0, -inset);
     lv_obj_set_style_pad_all(tray, 4, 0);
@@ -481,17 +513,80 @@ static void make_controls(lv_obj_t *screen)
     lv_obj_set_flex_align(tray, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
         lv_obj_t *tab = lv_button_create(tray);
-        shape(tab, 0x092F3E, LV_OPA_TRANSP, LV_RADIUS_CIRCLE);
+        aqua_glass(tab, lv_color_hex(0xF2FFFF), lv_color_hex(0x98DBE6), LV_RADIUS_CIRCLE);
         lv_obj_set_size(tab, available * (i + 1 == ENCLOSURE_COUNT ? 40 : 30) / 100, 42);
         lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(tab, lv_color_hex(0xC2FAEE), LV_STATE_CHECKED);
-        lv_obj_set_style_bg_opa(tab, LV_OPA_COVER, LV_STATE_CHECKED);
-        lv_obj_set_style_bg_opa(tab, LV_OPA_40, LV_STATE_PRESSED);
-        lv_obj_t *caption = label(tab, enclosures[i].name, 0xEAFFFF);
+        lv_obj_set_style_bg_color(tab, lv_color_hex(0x217A92), LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(tab, lv_color_hex(0x084D64), LV_STATE_CHECKED);
+        lv_obj_set_style_border_width(tab, 2, LV_STATE_PRESSED);
+        lv_obj_t *caption = label(tab, enclosures[i].name, 0x153B45);
         lv_obj_set_style_text_font(caption, font, 0);
         lv_obj_center(caption);
         lv_obj_add_event_cb(tab, tab_tapped, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
         habitat.tabs[i] = tab;
+    }
+}
+
+static void toggle_colors(lv_event_t *event)
+{
+    (void)event;
+    const bool hidden = lv_obj_has_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN, !hidden);
+}
+
+static void pick_color(lv_event_t *event)
+{
+    appearance.color = (blob_color_t)(uintptr_t)lv_event_get_user_data(event);
+    lv_obj_remove_state(appearance.selected, LV_STATE_CHECKED);
+    appearance.selected = lv_event_get_target_obj(event);
+    lv_obj_add_state(appearance.selected, LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(appearance.swatch, lv_color_hex(pet_colors[appearance.color].swatch), 0);
+    lv_obj_add_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
+    draw_pet(pet.pose);
+    ESP_LOGI(TAG, "color: %s", pet_colors[appearance.color].name);
+}
+
+static void make_color_picker(lv_obj_t *screen)
+{
+    lv_obj_t *button = lv_button_create(screen);
+    aqua_glass(button, lv_color_hex(0xF2FFFF), lv_color_hex(0x98DBE6), LV_RADIUS_CIRCLE);
+    lv_obj_set_size(button, 102, 46);
+    lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -40, 36);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(button, toggle_colors, LV_EVENT_CLICKED, NULL);
+    appearance.swatch = lv_obj_create(button);
+    shape(appearance.swatch, pet_colors[BLOB_AQUA].swatch, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_color(appearance.swatch, lv_color_hex(0x377989), 0);
+    lv_obj_set_style_border_width(appearance.swatch, 1, 0);
+    lv_obj_set_size(appearance.swatch, 16, 16);
+    lv_obj_align(appearance.swatch, LV_ALIGN_LEFT_MID, 13, 0);
+    lv_obj_align(label(button, "Color", 0x153B45), LV_ALIGN_RIGHT_MID, -12, 0);
+
+    lv_obj_t *palette = lv_obj_create(screen);
+    appearance.palette = palette;
+    aqua_glass(palette, lv_color_hex(0x6AB6C3), lv_color_hex(0x226377), 22);
+    lv_obj_set_size(palette, lv_pct(76), 62);
+    lv_obj_align(palette, LV_ALIGN_TOP_MID, 0, 90);
+    lv_obj_set_style_pad_all(palette, 6, 0);
+    lv_obj_set_flex_flow(palette, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(palette, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(palette, LV_OBJ_FLAG_HIDDEN);
+
+    for (unsigned i = 0; i < BLOB_COLOR_COUNT; i++) {
+        lv_obj_t *swatch = lv_button_create(palette);
+        const lv_color_t tint = lv_color_hex(pet_colors[i].swatch);
+        aqua_glass(swatch, lv_color_mix(tint, lv_color_white(), LV_OPA_50), tint, 16);
+        lv_obj_set_size(swatch, lv_pct(23), 46);
+        lv_obj_add_flag(swatch, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_border_width(swatch, 3, LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(swatch, lv_color_hex(0x12434D), LV_STATE_CHECKED);
+        lv_obj_set_style_border_opa(swatch, LV_OPA_COVER, LV_STATE_CHECKED);
+        lv_obj_center(label(swatch, pet_colors[i].name, 0x163E4C));
+        lv_obj_add_event_cb(swatch, pick_color, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        if (i == BLOB_AQUA) {
+            appearance.selected = swatch;
+            lv_obj_add_state(swatch, LV_STATE_CHECKED);
+        }
     }
 }
 
@@ -535,6 +630,7 @@ void app_main(void)
 
     make_controls(screen);
     make_bubble(screen);
+    make_color_picker(screen);
     if (select_enclosure(0)) {
         lv_timer_create(wander, 33, NULL);
         ESP_LOGI(TAG, "%s", touch_ready ? "ready: enclosure touch enabled" : "ready: display only");
