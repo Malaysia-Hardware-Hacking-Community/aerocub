@@ -1,14 +1,6 @@
 # Board bring-up and emulation
 
-The firmware boots into Meadow. Use the bottom tabs to switch between **Meadow**, **Lagoon**, and **Glasshouse**. The 3D pet walks and explores on its own.
-
-- Tap the pet to see a thought based on its mood or energy.
-- Tap open ground to send it there. Double-tap the same spot for a dash.
-- Tap **Color** and choose **Aqua**, **Mint**, **Lilac**, or **Peach**. The color follows the pet across enclosures for the session.
-- Open **Care** to drop golden dew, start a beach-ball rally, or clean the pet. Tap the ball when the pet rolls it back to you. The menu shows hunger, happiness, and cleanliness.
-- Let the pet explore on its own. It picks a spot on the floor, sits there for a few seconds, then stands up and resumes exploring.
-
-See the [board guide](../AGENTS.md) for revision and hardware details.
+[Board revisions and hardware](../AGENTS.md) · [Pet controls](../README.md#pet-controls)
 
 ## Install the firmware toolchain
 
@@ -41,7 +33,7 @@ Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial de
 idf.py --preview -p PORT flash monitor
 ```
 
-After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. With the voice relay disconnected, press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. With the standard build and the voice relay stopped, press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
 
 ## Talk to the pet
 
@@ -64,13 +56,10 @@ This build reserves 2.5 MiB for the app and 3 MiB for the model image. The pinne
 
 A computer connected by USB can recognize English speech with PocketSphinx and return the question’s topic. The relay processes audio locally and discards each clip.
 
-From the repository root, install the relay in a Python 3.12 environment and start it with the same USB device used to flash the board. Close the serial monitor before starting the relay.
+Install the relay’s Python environment from the repository root. Close the serial monitor, then start the relay with the same USB device used to flash the board. [Relay installation](../README.md#install-the-voice-relay)
 
 ```sh
-python3.12 -m venv ~/aerocub-voice-env
-. ~/aerocub-voice-env/bin/activate
-python -m pip install --no-deps -r server/voice-requirements.txt
-python server/voice.py --serial PORT
+~/aerocub-voice-env/bin/python server/voice.py --serial PORT
 ```
 
 If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
@@ -102,9 +91,9 @@ sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
   --web 8080 --web-dir /path/to/esp32sim/web --i2s-tone 0:900:0.25
 ```
 
-The local runner shows the Mosaico's rounded-square display. Click **Enable audio** to hear playback or **Mute audio** to turn it off. Press the emulated **AI button** to run the check. The command feeds a continuous test tone into the simulated mic. Use `--mic-wav /path/to/input.wav` in place of `--i2s-tone 0:900:0.25` to feed a recording. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
+The command feeds a continuous test tone into the simulated mic. With the relay stopped, click **Enable audio** and press the emulated **AI button** to hear the mic check. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
 
-To test the thought bubble over voice, start the runner with `--mic-wav sim/where-are-you.wav` in place of the tone, then run `python ../server/voice.py --emulator 8080` from `firmware/` in a second terminal. Hold the emulated **AI button** for about two seconds of emulator time. The simulator plays a WAV once per boot. The checked-in English clip was synthesized with Flite's SLT voice. [Flite](https://github.com/festvox/flite/tree/v2.2)
+The README gives the steps for testing a thought-bubble reply with a recording. The included clip was synthesized with Flite’s SLT voice and starts with a short pause so the emulator captures the start of the question. [Microphone test](../README.md#test-the-microphone) · [Flite](https://github.com/festvox/flite/tree/v2.2)
 
 The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 
