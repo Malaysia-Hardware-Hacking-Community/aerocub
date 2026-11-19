@@ -58,7 +58,7 @@ The display and touch baseline is in `firmware/`. Implementation details and acc
 - **Senses** (on device): IMU gestures, touch gestures, mic loudness/activity, battery level, time of day, and optionally BLE presence and the camera module.
 - **Learning:** start with simple stats on device (running averages per hour of day: activity, noise, interaction). These shape the pet's routine and moods. Send summaries to the cloud LLM as memory. On-device ML is a stretch goal.
 - **Voice:** Agora's Conversational AI (the host's stack) for real-time voice chat. An LLM through AWS (for example Bedrock) is the pet's brain and personality. Push-to-talk on GPIO7.
-- **Face/UI:** Three selectable 2.5D enclosures with a 3D pet that walks, dashes, rests at landmarks, and shows thoughts. The wave accepts confirmed gaze observations, with scripted input in the simulator.
+- **Face/UI:** Three selectable 2.5D enclosures with a 3D pet that walks, dashes, sits where it chooses, and shows thoughts. The wave accepts confirmed gaze observations, with scripted input in the simulator.
 - **Backend** (optional): a small service that holds API keys, joins the Agora channel, and stores the pet's long-term memory.
 
 Planned layout (create folders when they are first needed): `firmware/` for the ESP-IDF project, `server/` for any backend, `docs/` for notes and demo material.

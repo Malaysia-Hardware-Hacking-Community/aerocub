@@ -4,7 +4,7 @@ The firmware boots into Meadow. Use the bottom tabs to switch between **Meadow**
 
 - Tap the pet to see a thought based on its mood or energy.
 - Tap open ground to send it there. Double-tap the same spot for a dash.
-- Tap the daisies, fountain, or orchids in the scene itself. The pet approaches, reaches out, and lowers itself onto its back to admire the landmark.
+- Let the pet explore on its own. It picks a spot on the floor, sits there for a few seconds, then stands up and resumes exploring.
 
 See the [board guide](../AGENTS.md) for revision and hardware details.
 
@@ -37,7 +37,7 @@ Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial de
 idf.py --preview -p PORT flash monitor
 ```
 
-After cold boot, check each enclosure, walking, petting, and landmark interaction. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+After cold boot, check each enclosure, walking, petting, and autonomous sitting. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
 
 ## Emulate the board
 
@@ -55,7 +55,7 @@ idf.py --preview -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
 sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf
 ```
 
-The simulator uses the same 3D model, application, and BSP with an emulator-specific configuration and a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks rendering, both pet taps, autonomous walking, guided movement, enclosure selection, landmark interaction, dashing, and gaze-gated waving. Open `build/sim/screen.png` for the capture or `build/sim/smoke.log` for the serial trace.
+The simulator uses the same 3D model, application, and BSP with an emulator-specific configuration and a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks rendering, both pet taps, autonomous walking and sitting, guided movement, enclosure selection, dashing, and gaze-gated waving. Open `build/sim/screen.png` for the capture or `build/sim/smoke.log` for the serial trace.
 
 For manual interaction, open [esp32sim in a browser](https://mikroverk.github.io/esp32sim/), configure an ESP-Mosaico machine, and select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and click the pet or the meadow.
 

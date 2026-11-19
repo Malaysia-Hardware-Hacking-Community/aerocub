@@ -6,6 +6,8 @@ enum {
     BLOB_WIDTH = 176,
     BLOB_HEIGHT = 112,
     BLOB_FEET_Y = 100,
+    BLOB_SIT_MAX = 12,
+    BLOB_SIT_DROP = 21,
 };
 
 typedef struct {
@@ -14,7 +16,7 @@ typedef struct {
 
 typedef struct {
     int yaw, bank, arm_swing, reach;
-    int recline, wave;
+    int sit, wave;
     blob_step_t feet[2];
 } blob_pose_t;
 

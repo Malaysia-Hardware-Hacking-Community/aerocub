@@ -6,19 +6,19 @@
 3.36 touch 295 350 0
 8.2 touch 224 409 1
 8.36 touch 224 409 0
-9.0 touch 103 152 1
-9.18 touch 103 152 0
-14.8 touch 348 409 1
-14.98 touch 348 409 0
-15.5 touch 310 361 1
-15.6 touch 310 361 0
-15.75 touch 310 361 1
-15.85 touch 310 361 0
-16.7 uart0 +
-16.95 uart0 -
-17.6 uart0 +
-17.8 uart0 +
-18.0 uart0 +
-18.2 uart0 +
-18.4 uart0 +
-18.7 uart0 -
+14.0 touch 103 152 1
+14.16 touch 103 152 0
+16.9 touch 348 409 1
+17.08 touch 348 409 0
+17.6 touch 310 361 1
+17.7 touch 310 361 0
+17.85 touch 310 361 1
+17.95 touch 310 361 0
+18.8 uart0 +
+19.05 uart0 -
+19.7 uart0 +
+19.9 uart0 +
+20.1 uart0 +
+20.3 uart0 +
+20.5 uart0 +
+20.8 uart0 -

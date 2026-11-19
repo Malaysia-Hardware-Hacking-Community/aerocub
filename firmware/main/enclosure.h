@@ -6,10 +6,7 @@ enum { ENCLOSURE_COUNT = 3, ENCLOSURE_PIXELS = 480 };
 
 typedef struct {
     const char *name;
-    const char *landmark;
-    const char *thought;
-    lv_area_t landmark_area;
-    lv_point_t destination;
+    const char *rest_thought;
     lv_point_t spawn;
     int top, bottom;
     int far_left, far_right, near_left, near_right;

@@ -15,7 +15,7 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/smoke.log
-if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 20 \
+if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 22 \
     --tft-png "$build/screen.png" >"$log" 2>&1; then
     cat "$log" >&2
     exit 1
@@ -32,10 +32,17 @@ Glasshouse' ] ||
     ! grep -Fq 'aerocub: roam: exploring ' "$log" ||
     ! grep -Fq 'aerocub: roam: guided 295,350' "$log" ||
     ! grep -Fq 'aerocub: roam: reached 295,350' "$log" ||
-    ! grep -Fq 'aerocub: rest: Fountain' "$log" ||
-    ! grep -Fq 'aerocub: rest: energy ' "$log" ||
+    ! awk '{ sub(/\r$/, "") }
+           /aerocub: enclosure: Lagoon$/ { lagoon = 1 }
+           /aerocub: enclosure: Glasshouse$/ { lagoon = 0 }
+           lagoon && /aerocub: roam: exploring / { destination = $NF }
+           lagoon && /aerocub: roam: reached / { reached = $NF }
+           lagoon && /aerocub: rest: sitting / && $NF == destination && $NF == reached { sat = 1 }
+           lagoon && sat && /aerocub: rest: energy / { restored = 1 }
+           lagoon && /aerocub: roam: (guided|dash|inspect) / { manual = 1 }
+           END { exit !(sat && restored && !manual) }' "$log" ||
     ! grep -Fq 'aerocub: roam: dash 310,361' "$log" ||
-    ! awk '/\[script\] t=17\.600s/ { sustained = 1 }
+    ! awk '/\[script\] t=19\.700s/ { sustained = 1 }
            /aerocub: attention: wave\r?$/ { if (!sustained) exit 1; waves++ }
            END { exit waves != 1 }' "$log" ||
     ! grep -Fq 'aerocub: attention: wave ended' "$log" ||
@@ -47,5 +54,5 @@ Glasshouse' ] ||
     exit 1
 fi
 
-printf '%s\n' "$events" 'Walking, enclosure switching, landmark rest, dash, and gaze gating passed.' \
+printf '%s\n' "$events" 'Walking, enclosure switching, autonomous sitting, dash, and gaze gating passed.' \
     "Display capture saved to $build/screen.png"

@@ -44,7 +44,7 @@ enum { SHELL_RINGS = sizeof(shell_rings) / sizeof(shell_rings[0]) };
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
 static uint32_t *frame;
 static float yaw_cos, yaw_sin, bank_cos, bank_sin;
-static float recline_sin, recline_cos;
+static float body_height_scale;
 static int foot_x, foot_y;
 static float circle_x[SIDES], circle_z[SIDES];
 static float latitude_y[LATITUDES + 1], latitude_radius[LATITUDES + 1];
@@ -52,17 +52,13 @@ static bool geometry_ready;
 
 static vertex_t project(vec3_t point, vec3_t normal, material_t material)
 {
-    const float relative_y = point.y - 48.0f;
-    const float lowered_y = 28.0f + (20.0f + relative_y) * recline_cos +
-                            point.z * recline_sin;
-    const float lowered_z = point.z * recline_cos - relative_y * recline_sin;
-    const float tilted_normal_z = normal.z * recline_cos - normal.y * recline_sin;
-    const float x = point.x * yaw_cos + lowered_z * yaw_sin;
-    const float z = lowered_z * yaw_cos - point.x * yaw_sin;
+    const float lowered_y = point.y * body_height_scale;
+    const float x = point.x * yaw_cos + point.z * yaw_sin;
+    const float z = point.z * yaw_cos - point.x * yaw_sin;
     const float y = lowered_y - 42.0f;
-    const float nx = normal.x * yaw_cos + tilted_normal_z * yaw_sin;
-    const float nz = tilted_normal_z * yaw_cos - normal.x * yaw_sin;
-    const float ny = normal.y * recline_cos + normal.z * recline_sin;
+    const float nx = normal.x * yaw_cos + normal.z * yaw_sin;
+    const float nz = normal.z * yaw_cos - normal.x * yaw_sin;
+    const float ny = normal.y;
     const float light = fmaxf(0.0f, -0.39f * nx + 0.64f * ny + 0.66f * nz);
     const float gloss = fmaxf(0.0f, -0.22f * nx + 0.42f * ny + 0.88f * nz);
     const float gloss4 = gloss * gloss * gloss * gloss;
@@ -297,20 +293,24 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose)
     const float roll = pose.bank * 0.0174533f;
     bank_cos = cosf(roll);
     bank_sin = sinf(roll);
-    const float pitch = pose.recline * (1.45f / 12.0f);
-    recline_cos = cosf(pitch);
-    recline_sin = sinf(pitch);
+    const float progress = pose.sit / (float)BLOB_SIT_MAX;
+    const float sit = progress * progress * (3.0f - 2.0f * progress);
+    const float seated_scale = 1.0f - BLOB_SIT_DROP * sit / 94.0f;
+    const float stance = 19.0f + 4.0f * sit;
 
-    oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
-    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0);
-    arm(1, -pose.arm_swing, fmaxf(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
+    body_height_scale = 1.0f;
     for (int i = 0; i < 2; i++) {
         foot_x = pose.feet[i].x;
         foot_y = pose.feet[i].y - pose.feet[i].lift;
-        oval((vec3_t){i ? 19 : -19, 8, 11}, (vec3_t){12, 5.5f, 15}, GEL);
+        oval((vec3_t){i ? stance : -stance, 8, 11.0f + 17.0f * sit},
+             (vec3_t){12, 5.5f, 15.0f + 3.0f * sit}, GEL);
     }
     foot_x = 0;
     foot_y = 0;
+    body_height_scale = seated_scale;
+    oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
+    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0);
+    arm(1, -pose.arm_swing, fmaxf(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
     shell();
     eye(-13, 68, 5.0f, 6.4f);
     eye(13, 66, 4.6f, 5.7f);

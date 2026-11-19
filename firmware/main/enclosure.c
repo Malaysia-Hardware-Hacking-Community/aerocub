@@ -13,22 +13,19 @@ extern const uint8_t glasshouse_end[] asm("_binary_glasshouse_jpg_end");
 
 const enclosure_t enclosures[ENCLOSURE_COUNT] = {
     {
-        .name = "Meadow", .landmark = "Daisies", .thought = "I could watch these all day.",
-        .landmark_area = {376, 286, 479, 385}, .destination = {312, 329}, .spawn = {220, 308},
+        .name = "Meadow", .rest_thought = "The breeze feels nice.", .spawn = {220, 308},
         .top = 199, .bottom = 373,
         .far_left = 88, .far_right = 392, .near_left = 125, .near_right = 355,
         .ground_shadow = 0x244824,
     },
     {
-        .name = "Lagoon", .landmark = "Fountain", .thought = "I like the sound of water.",
-        .landmark_area = {56, 110, 158, 185}, .destination = {166, 217}, .spawn = {261, 312},
+        .name = "Lagoon", .rest_thought = "I like the sound of water.", .spawn = {261, 312},
         .top = 195, .bottom = 382,
         .far_left = 145, .far_right = 390, .near_left = 193, .near_right = 395,
         .ground_shadow = 0x42656F,
     },
     {
-        .name = "Glasshouse", .landmark = "Orchids", .thought = "The orchids are so bright.",
-        .landmark_area = {376, 107, 479, 188}, .destination = {315, 240}, .spawn = {238, 310},
+        .name = "Glasshouse", .rest_thought = "It's cozy in here.", .spawn = {238, 310},
         .top = 197, .bottom = 373,
         .far_left = 169, .far_right = 307, .near_left = 124, .near_right = 366,
         .ground_shadow = 0x69472B,

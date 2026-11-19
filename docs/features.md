@@ -33,7 +33,7 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 
 | Order | Deliverable | Acceptance |
 | --- | --- | --- |
-| 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | A cold boot draws the 3D pet. It walks, reacts to petting, and visits landmarks. The user can switch enclosures from the inset bottom tabs. A missing touch device still displays the enclosure and is reported in the serial log. |
+| 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | A cold boot draws the 3D pet. It walks, sits on its own, and reacts to petting. The user can switch enclosures from the inset bottom tabs. A missing touch device still displays the enclosure and is reported in the serial log. |
 | 2 | Run the same source on an emulated Mosaico with scripted touch and gaze observations. | The emulator boots the ESP-IDF image, switches all three enclosures, verifies guide, dash, rest, and sustained-gaze wave behavior, and saves a screenshot. A physical flash and touchscreen check verify board bring-up. |
 | 3 | Add local care, motion, and a persistent save. | Feed, pet and face-down sleep work with Wi-Fi off. Reboot restores the last valid save. Event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
 | 4 | Add one live push-to-talk turn and an offline response. | Hold and release once to hear a short answer that uses current mood. Repeat after disconnecting Wi-Fi and see the offline state. |
@@ -63,7 +63,7 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 ### Face and UI
 
 - Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
-- Tap landmarks directly in the scene. Each has an approach point on dry ground. The pet reaches toward the landmark, lowers onto its back, and shows a thought about what it sees or hears. Completed walks and dashes spend energy. Rest restores it. The thought bubble reflects that energy, the pet’s mood, its surroundings, and a confirmed gaze greeting.
+- The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
 - Use a small text badge for **Listening**, **Thinking**, **Speaking**, or **Offline** once voice lands.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 

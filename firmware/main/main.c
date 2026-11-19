@@ -77,8 +77,9 @@ static struct {
     lv_point_t position, origin, target, last_tap;
     blob_pose_t pose;
     uint32_t phase_start, travel_ms, pause_ms, reaction_start, rest_start, bubble_start, tap_at;
-    int scale, energy, recline, distance, heading, step_length;
-    bool pose_drawn, reacting, happy, inspecting, resting, admiring, dashing, waving, tapped;
+    int scale, energy, sit, distance, heading, step_length;
+    int walks_until_sit;
+    bool pose_drawn, reacting, happy, exploring, resting, dashing, waving, tapped;
 } pet = { .energy = 76 };
 
 static const enclosure_t *current_enclosure(void)
@@ -126,13 +127,13 @@ static void draw_pet(blob_pose_t pose)
     }
     const int height = lv_obj_get_height(pet.bubble);
     const int width = lv_obj_get_width(pet.bubble);
-    const int model_height = 95 - 34 * pose.recline / 12;
+    const int model_height = 95 - BLOB_SIT_DROP * pose.sit / BLOB_SIT_MAX;
     const int top = pet.position.y - model_height * pet.scale / LV_SCALE_NONE - height - 12;
     lv_obj_set_pos(pet.bubble, LV_CLAMP(18, pet.position.x - width / 2, ENCLOSURE_PIXELS - width - 18), top);
     lv_obj_set_pos(pet.bubble_tail, pet.position.x - 4, top + height - 5);
 }
 
-static void set_destination(lv_point_t target, const char *reason, bool dash, bool inspect)
+static void set_destination(lv_point_t target, const char *reason, bool dash, bool explore)
 {
     pet.origin = pet.position;
     pet.target = enclosure_ground(current_enclosure(), target);
@@ -144,18 +145,18 @@ static void set_destination(lv_point_t target, const char *reason, bool dash, bo
     pet.travel_ms = dash ? 230 + pet.distance * 6 : 450 + pet.distance * 13;
     pet.phase_start = lv_tick_get();
     pet.dashing = dash;
-    pet.inspecting = inspect;
+    pet.exploring = explore;
     pet.resting = false;
     ESP_LOGI(TAG, "roam: %s %d,%d", reason, (int)pet.target.x, (int)pet.target.y);
 }
 
-static void settle(uint32_t now, bool admire)
+static void settle(uint32_t now, bool tired)
 {
     pet.rest_start = now;
     pet.resting = true;
-    pet.admiring = admire;
-    show_thought(admire ? current_enclosure()->thought : "I could use a rest.", now);
-    ESP_LOGI(TAG, "rest: %s", admire ? current_enclosure()->landmark : "energy");
+    pet.walks_until_sit = lv_rand(2, 4);
+    show_thought(tired ? "I could use a rest." : current_enclosure()->rest_thought, now);
+    ESP_LOGI(TAG, "rest: sitting %d,%d", (int)pet.position.x, (int)pet.position.y);
 }
 
 static void place_feet(blob_pose_t *pose, int travelled)
@@ -189,7 +190,7 @@ static void place_feet(blob_pose_t *pose, int travelled)
 static void walk_pose(blob_pose_t *pose, uint32_t now)
 {
     uint32_t elapsed = now - pet.phase_start;
-    if (pet.travel_ms && pet.recline) {
+    if (pet.travel_ms && pet.sit) {
         pet.phase_start = now;
         return;
     }
@@ -201,8 +202,8 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
         pet.pause_ms = lv_rand(600, 1100);
         elapsed = 0;
         ESP_LOGI(TAG, "roam: reached %d,%d", (int)pet.position.x, (int)pet.position.y);
-        if (pet.inspecting) {
-            settle(now, true);
+        if (pet.exploring && --pet.walks_until_sit == 0) {
+            settle(now, pet.energy <= 24);
         }
     }
     if (pet.resting) {
@@ -213,19 +214,17 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
             pet.phase_start = now;
             pet.pause_ms = 800;
             ESP_LOGI(TAG, "rest: energy %d", pet.energy);
-        } else if (pet.admiring && rest_age < 550) {
-            pose->reach = 7 * lv_trigo_sin(rest_age * 180 / 550) / LV_TRIGO_SIN_MAX;
         }
         return;
     }
     if (!pet.travel_ms && elapsed >= pet.pause_ms) {
         if (pet.energy <= 24) {
-            settle(now, false);
+            settle(now, true);
             return;
         }
         const enclosure_t *place = current_enclosure();
         set_destination((lv_point_t){lv_rand(place->far_left, place->far_right),
-                                     lv_rand(place->top, place->bottom)}, "exploring", false, false);
+                                     lv_rand(place->top, place->bottom)}, "exploring", false, true);
         elapsed = 0;
     }
     if (!pet.travel_ms) {
@@ -274,7 +273,7 @@ static void wander(lv_timer_t *timer)
     }
     if (wave >= 0) {
         const int fade = LV_MIN(12, LV_MIN(wave, 180 - wave));
-        if (abs(pet.pose.yaw) <= 12 && pet.recline <= 2) {
+        if (abs(pet.pose.yaw) <= 12 && pet.sit <= 2) {
             pose.wave = (10 + 2 * lv_trigo_sin(wave * 8) / LV_TRIGO_SIN_MAX) * fade / 12;
         }
         if (pose.wave && !pet.waving) {
@@ -301,9 +300,9 @@ static void wander(lv_timer_t *timer)
             pose.reach = 8 * lv_trigo_sin(age * 180 / PET_REACTION_MS) / LV_TRIGO_SIN_MAX;
         }
     }
-    const int desired_recline = pet.resting && now - pet.rest_start >= 500 ? 12 : 0;
-    pet.recline += LV_CLAMP(-2, desired_recline - pet.recline, 2);
-    pose.recline = pet.recline;
+    const int desired_sit = pet.resting ? BLOB_SIT_MAX : 0;
+    pet.sit += LV_CLAMP(-1, desired_sit - pet.sit, 1);
+    pose.sit = pet.sit;
     const int turn = (pose.yaw - pet.pose.yaw + 540) % 360 - 180;
     pose.yaw = (pet.pose.yaw + LV_CLAMP(-10, turn, 10) + 540) % 360 - 180;
     draw_pet(pose);
@@ -329,26 +328,26 @@ static void habitat_tapped(lv_event_t *event)
     }
     lv_point_t point;
     lv_indev_get_point(input, &point);
-    const lv_area_t *landmark = &current_enclosure()->landmark_area;
     const int x = (point.x - pet.position.x) * LV_SCALE_NONE / pet.scale + BLOB_WIDTH / 2;
     const int y = (point.y - pet.position.y) * LV_SCALE_NONE / pet.scale + BLOB_FEET_Y;
     if (x >= 0 && x < BLOB_WIDTH && y >= 0 && y < BLOB_HEIGHT &&
         (blob_pixels[y * BLOB_WIDTH + x] >> 24) != 0) {
         pet.tapped = false;
         pet_tapped();
-    } else if (point.x >= landmark->x1 && point.x <= landmark->x2 &&
-               point.y >= landmark->y1 && point.y <= landmark->y2) {
-        pet.tapped = false;
-        set_destination(current_enclosure()->destination, "inspect", false, true);
-    } else if (point.y >= current_enclosure()->top - 30) {
-        const uint32_t now = lv_tick_get();
-        const bool dash = pet.tapped && now - pet.tap_at < 380 && pet.energy > 12 &&
-                          abs(point.x - pet.last_tap.x) < 23 && abs(point.y - pet.last_tap.y) < 23;
-        pet.last_tap = point;
-        pet.tap_at = now;
-        pet.tapped = !dash;
-        set_destination(point, dash ? "dash" : "guided", dash, false);
+        return;
     }
+    const lv_point_t floor = enclosure_ground(current_enclosure(), point);
+    if (floor.x != point.x || floor.y != point.y) {
+        pet.tapped = false;
+        return;
+    }
+    const uint32_t now = lv_tick_get();
+    const bool dash = pet.tapped && now - pet.tap_at < 380 && pet.energy > 12 &&
+                      abs(point.x - pet.last_tap.x) < 23 && abs(point.y - pet.last_tap.y) < 23;
+    pet.last_tap = point;
+    pet.tap_at = now;
+    pet.tapped = !dash;
+    set_destination(point, dash ? "dash" : "guided", dash, false);
 }
 
 static bool select_enclosure(unsigned index)
@@ -371,7 +370,8 @@ static bool select_enclosure(unsigned index)
     pet.phase_start = lv_tick_get();
     pet.pause_ms = 1900;
     pet.travel_ms = 0;
-    pet.recline = 0;
+    pet.sit = 0;
+    pet.walks_until_sit = 1;
     pet.resting = false;
     pet.tapped = false;
     lv_obj_add_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN);
