@@ -1,0 +1,86 @@
+# Aerocub feature design
+
+The demo starts with a pet that boots offline, shows its mood, and reacts on the device. The first two milestones are the display firmware and a simulated board test. Pet care, sensing, and one voice turn follow. The baseline repository contained the project brief, contribution guide, issue and PR templates, and license. [Project brief](../AGENTS.md)
+
+## Language
+
+**Use C for the firmware, including the pet core, sensing, face, and audio.** Compile the same C sources for the board and the emulator. Use shell for the existing emulator runner. If a backend becomes necessary, start with Agora’s Python SDK and a small HTTP service. [ESP-IDF C++ guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/cplusplus.html) · [Agora platform SDKs](https://docs.agora.io/en/ai/platform)
+
+| Criterion | C | C++ |
+| --- | --- | --- |
+| CPU and latency | Direct calls into the BSP, LVGL and FreeRTOS. Fixed-size buffers and queues are straightforward. | Equivalent algorithms, memory layouts, and compiler settings can produce the same machine code. Compile-time abstractions and fixed-size containers can preserve that cost. Heap growth, locking, virtual dispatch, and exceptions can add jitter or overhead when used. |
+| Stability | Fewer language boundaries in the vendor examples. Explicit cleanup and bounds checks are the caller’s responsibility. | RAII makes resource cleanup harder to forget. Stronger types can catch ownership or state mistakes, while pointer misuse and races remain possible. Uncaught exceptions can terminate the process when exceptions are enabled. |
+| RAM, flash and startup | Explicit storage and initialization make the firmware map easy to inspect. | Simple C++ can have a comparable footprint. RTTI, global constructors, and library templates can increase flash use or startup work. ESP-IDF disables exceptions and RTTI by default. |
+| Integration | Matches the APIs and examples the team will use for board bring-up. | Can call the C APIs. `app_main` needs C linkage, and any interface shared with C needs a compatible boundary. |
+
+C fits the current scope with the fewest integration choices. A future component can use C++ behind a C interface if a required SDK uses it or RAII materially simplifies a resource lifecycle. Compare map size, internal heap low-water mark, stack margins, and p95 event latency on the same hardware and workload before making that change. These are design judgments. A head-to-head board benchmark remains open.
+
+## Data flow
+
+```mermaid
+flowchart LR
+    Input["Touch, motion, noise, time"] --> Pet["Pet state and hourly summaries"]
+    Pet --> Display["Face and haptics"]
+    Pet --> Save["Local save"]
+    Button["Push-to-talk"] --> Voice["Audio capture and playback"]
+    Pet -->|"Bounded context snapshot"| Voice
+    Voice <-->|"Audio and session state"| Cloud["Agora agent with Amazon Bedrock"]
+```
+
+The first firmware uses the BSP’s LVGL task. When more inputs land, give one task ownership of pet state. Sensor and UI callbacks timestamp events and send them to a fixed-size FreeRTOS queue without blocking. Keep the latest environmental samples in overwriteable slots and count any dropped discrete events. The pet task publishes an immutable snapshot for UI, persistence, and voice. LVGL updates run on its task or under the BSP lock. Flash writes and network calls run outside that lock. Keep audio buffers preallocated and use sample timestamps to measure capture and playback latency.
+
+## Milestones
+
+| Order | Deliverable | Acceptance |
+| --- | --- | --- |
+| 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | A cold boot draws the 3D pet. It walks, sits on its own, and reacts to petting. The user can switch enclosures from the inset bottom tabs. A missing touch device still displays the enclosure and is reported in the serial log. |
+| 2 | Run the same source on an emulated Mosaico with scripted touch and gaze observations. | The emulator boots the ESP-IDF image, switches all three enclosures, verifies guide, dash, rest, and sustained-gaze wave behavior, and saves a screenshot. A physical flash and touchscreen check verify board bring-up. |
+| 3 | Add local care, motion, and a persistent save. | Feed, pet and face-down sleep work with Wi-Fi off. Reboot restores the last valid save. Event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
+| 4 | Add one live push-to-talk turn and an offline response. | Hold and release once to hear a short answer that uses current mood. Repeat after disconnecting Wi-Fi and see the offline state. |
+| 5 | Add the hourly routine and use it in personality. | A seeded routine changes a greeting or local idle mood after reboot. |
+
+### Pet core and persistence
+
+- Start with hunger 20, energy 80, happiness 75 and bond 0. Clamp every value to 0–100. Higher hunger means the pet needs food. For each whole awake minute add 1 hunger and subtract 1 energy and happiness. For each sleeping minute add 3 energy and 1 hunger. Compute elapsed minutes from monotonic time so timer jitter does not change a rate.
+- Feeding reduces hunger by 25. Petting adds 8 happiness and 2 bond. Accept care actions at most once per second. In descending priority the moods are sleeping, startled for three seconds after a shake, hungry at hunger 70 or higher, tired at energy 25 or lower, happy at happiness 75 or higher, and curious.
+- Use the BSP’s NAND storage component with two save files. Alternate writes and close the new file before advancing the saved generation. Include a schema version, generation, payload length, and checksum. On boot, select the newest valid supported record or start with defaults. Checkpoint dirty state once per minute and before orderly sleep; a sudden power loss can drop the latest interval. Time decay resumes from boot unless a reliable wall clock is available.
+- Test rate calculations with a fake clock, clamping, care cooldown, mood priority, unsupported schema, and recovery with the newest save truncated. Test a power cut during a write on the board.
+
+### Senses and physical feedback
+
+- Use a face tap for petting and a separate labeled feed action when the pet core lands. Recognize one action on release. Reserve the AI button for push-to-talk and act on debounced edges.
+- Sample movement at 25 Hz. Start from the BSP gesture example and log readings while the board is laid down, picked up, and shaken. Require a stable face-down orientation for two seconds before sleeping and a stable face-up orientation for one second before waking. Add a one-second shake cooldown. Tune thresholds on actual hardware.
+- Calculate a local RMS level from 20 ms PCM frames outside voice turns and speaker playback. Aggregate one-second buckets and persist only the levels. Poll battery every 30 seconds and mark its reading stale after two missed polls. Keep it independent of pet energy.
+- Use a 60 ms haptic pulse for accepted touch or shake, with at most one pulse per second. Physical testing covers false gestures, haptic feedback, microphone gain, and battery readings. [BSP examples](https://github.com/esp-mosaico/esp-mosaico-bsp/tree/841f6245850e84ec210ec1818db148e9c3172e4e/examples)
+- Once local care is reliable, try opt-in BLE presence from a known beacon and magnetic toy detection relative to a baseline. Test that brief signal loss and normal board rotation leave the pet usable.
+- A wave requires at least 720 ms of confirmed eye contact with observations no more than 360 ms old. An uncertain, missing, or away observation clears the gesture. A continued look earns one wave. A future camera estimator must estimate gaze toward the device and report false when it cannot confirm it. Espressif’s face detector supplies face landmarks for that pipeline. The current firmware tests the gesture with simulated gaze observations. [ESP-DL face model](https://github.com/espressif/esp-dl/tree/master/models/human_face_detect)
+
+### Learning and memory
+
+- Maintain 24 local-hour buckets for movement, noise, and interaction. Close a sample every minute, advancing each bucket’s count and running mean using only available sources. Skip hourly classification until local time has been set. Use the same versioned save as the pet state.
+- Once an hour has at least ten samples, compare its interaction rate with the overall average. When the overall average is positive, a rate at least 50% higher can trigger an expectant idle expression while curious. Send only current mood, need levels, and at most three short routine facts to the voice agent. Test zero interactions, minute rollover, clock correction, and warm reboot with injected time and samples.
+
+### Face and UI
+
+- Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
+- The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
+- Use a small text badge for **Listening**, **Thinking**, **Speaking**, or **Offline** once voice lands.
+- Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
+
+### Voice and optional backend
+
+- Press starts a half-duplex turn and immediately shows **Listening**. Release or a ten-second hold ends capture and shows **Thinking**. First received audio starts **Speaking**. Ignore new presses during thinking or playback. Successful playback returns to idle. Disconnect or five seconds without a response shows **Offline** with a local reaction. Keep a session warm during the demo to avoid paying connection setup latency on each press.
+- Verify that the Agora transport SDK links on the S31 and can stream both ways before selecting it for the board. The published ESP32 reference demonstrates S3 support. If S31 transport is unavailable, prove a laptop relay that carries board audio into Agora through a supported client. Keep provider credentials on the relay or service, and give the board a short-lived session token. Configure Agora’s Bedrock integration and keep raw audio and conversation logs out of persistent pet memory. [Agora ESP32 reference](https://github.com/AgoraIO-Community/ag-iot-callkit-esp32-demo) · [Agora’s Bedrock integration](https://docs.agora.io/en/ai/platform/models/llm/amazon)
+- Measure button-to-listening feedback on the board and button-release-to-first-audio separately. Target p95 under 100 ms locally and under two seconds for a warm session on the demo network. Log the stages separately to distinguish device, network and model delays. Test silence, long holds, disconnection during playback, and a failed session credential.
+- Use a backend only for session creation, expiring tokens, and the relay if needed. Keep long-term routine data on the board. If the service is needed, give it one authenticated session endpoint and redact credentials and audio from logs.
+
+## Alternatives and remaining checks
+
+| Choice | Decision |
+| --- | --- |
+| Display with the dedicated BSP, Board Manager, or raw drivers | Use the dedicated BSP. It initializes the device display and touch with revision detection. Board Manager bundles more peripheral configuration than this milestone uses. Raw drivers would duplicate revision handling and display setup. |
+| ESP-Claw or direct ESP-IDF tasks | Start with the BSP and LVGL task. ESP-Claw provides an agent runtime, tool execution, Lua, and memory. Bring it in only if a later voice spike shows it simplifies the Agora path or provides a concrete feature the demo needs. [ESP-Claw](https://github.com/espressif/esp-claw) |
+| Local board emulator, Wokwi, or a host-only mock | Use esp32sim to exercise the ESP-IDF boot chain, BSP, LCD, and touch locally. Wokwi has a board example and remains an option for supported peripherals. Host tests can isolate the future state machine and clock, with separate coverage for display and board bring-up. [esp32sim Mosaico example](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo) · [Wokwi Mosaico example](https://github.com/wokwi/esp-mosaico-demo) |
+| Hourly statistics or on-device ML | Use hourly means. They need fixed storage, are explainable in the demo, and can be shown from a short seeded history. A trained model would add data collection and evaluation work. |
+
+The emulator covers the modeled board and deterministic inputs. Physical verification still covers the repository’s target board revision, power and reset behavior, panel timing, sensor calibration, sound, NAND reliability, and real network latency. [Build and test instructions](bring-up.md)

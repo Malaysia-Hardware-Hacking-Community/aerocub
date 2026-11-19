@@ -1,0 +1,3 @@
+config AEROCUB_SIMULATOR
+    bool "Enable ESP32-S31 simulator integration"
+    default n

@@ -1,0 +1,8 @@
+.DS_Store
+.env
+.env.*
+/firmware/build/
+/firmware/managed_components/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+/firmware/sdkconfig.defaults.local

@@ -37,27 +37,28 @@ Sources: [Espressif user guide](https://docs.espressif.com/projects/esp-dev-kits
 
 ## Toolchain
 
-- Framework: ESP-IDF, target `esp32s31`. Use v6.1 or newer; S31 is still a preview target there (unconfirmed, based on Wokwi's notes).
-- Use Espressif's ESP-Mosaico BSP for the display, touch, audio, sensors, battery, NAND and USB console instead of writing raw drivers. Its component registry name is not confirmed yet; look it up before you add it.
-- App framework: Espressif recommends ESP-Claw. Evaluate it before you build your own event loop.
+- Use ESP-IDF with target `esp32s31`. The pinned BSP requires ESP-IDF 6.2 or newer. See [bring-up](docs/bring-up.md) for the SDK revision and build commands.
+- Use the pinned official `esp-mosaico-bsp` Git component for peripherals. The BSP detects the board revision.
+- The current app uses the BSP's LVGL task. See the [feature design](docs/features.md) for the C decision and ESP-Claw evaluation.
 - Build and flash:
   ```sh
-  idf.py set-target esp32s31
-  idf.py -p /dev/ttyACM0 flash monitor
-  idf.py -p /dev/ttyACM0 monitor --no-reset   # attach without rebooting
+  cd firmware
+  idf.py --preview build
+  idf.py --preview -p PORT flash monitor
+  idf.py --preview -p PORT monitor --no-reset   # attach without rebooting
   ```
   If the first flash fails: power off, hold BOOT, power on (ROM download mode). The board can also be flashed from the browser Firmware Update page.
-- Simulator: Wokwi supports the board (S31 support is in beta). Use it for logic that doesn't need real sensor data.
+- Use the [esp32sim smoke test](docs/bring-up.md#emulate-the-board) for the shared BSP display, touch, buttons, motor, and audio. esp32sim models CoreBoard V1.2. Wokwi also offers a separate Mosaico board model.
 
 ## Likely software pieces
 
-None of these exist yet. Tick them off here as they land.
+The display and touch baseline is in `firmware/`. Implementation details and acceptance checks for each feature are in the [feature design](docs/features.md).
 
 - **Pet core** (on device): needs (hunger, energy, happiness, bond) that decay over time, a mood state machine driven by sensor events, and state saved to NAND so the pet survives a reboot.
 - **Senses** (on device): IMU gestures, touch gestures, mic loudness/activity, battery level, time of day, and optionally BLE presence and the camera module.
 - **Learning:** start with simple stats on device (running averages per hour of day: activity, noise, interaction). These shape the pet's routine and moods. Send summaries to the cloud LLM as memory. On-device ML is a stretch goal.
 - **Voice:** Agora's Conversational AI (the host's stack) for real-time voice chat. An LLM through AWS (for example Bedrock) is the pet's brain and personality. Push-to-talk on GPIO7.
-- **Face/UI:** pet animations on the 480x480 round-cornered square display. LVGL is the usual choice with ESP-IDF BSPs.
+- **Face/UI:** Three selectable 2.5D enclosures with a 3D pet that walks, dashes, sits where it chooses, and shows thoughts. The wave accepts confirmed gaze observations, with scripted input in the simulator.
 - **Backend** (optional): a small service that holds API keys, joins the Agora channel, and stores the pet's long-term memory.
 
 Planned layout (create folders when they are first needed): `firmware/` for the ESP-IDF project, `server/` for any backend, `docs/` for notes and demo material.

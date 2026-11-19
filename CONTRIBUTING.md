@@ -4,8 +4,8 @@ This is a hackathon repo with a fixed deadline (28 Nov 2026, submission at 16:30
 
 ## Setup
 
-1. Install ESP-IDF v6.1 or newer and export it (`. $IDF_PATH/export.sh`).
-2. Clone the repo, then `cd firmware && idf.py set-target esp32s31`.
+1. Install and export ESP-IDF using the [bring-up guide](docs/bring-up.md).
+2. Clone the repo, then `cd firmware && idf.py --preview build`.
 3. Put your own secrets (Wi-Fi, Agora, AWS) in git-ignored local files. See "Rules" in [AGENTS.md](AGENTS.md).
 4. Board details, pins and flashing steps are also in [AGENTS.md](AGENTS.md).
 
@@ -20,7 +20,7 @@ This is a hackathon repo with a fixed deadline (28 Nov 2026, submission at 16:30
 
 ## Before you open a PR
 
-- [ ] `idf.py build` passes with no new warnings in code you touched.
+- [ ] `idf.py --preview build` passes with no new warnings in code you touched.
 - [ ] You flashed it to a real board and checked the behaviour (or the PR says why you couldn't).
 - [ ] No secrets in the diff.
 - [ ] If you changed a pin, an I2C address or a hardware assumption, you updated the table in `AGENTS.md`.
