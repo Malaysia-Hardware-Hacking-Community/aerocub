@@ -16,6 +16,9 @@
 #if CONFIG_AEROCUB_SIMULATOR
 #include <fcntl.h>
 #include <unistd.h>
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static bool gaze_console_ready;
 
@@ -539,6 +542,12 @@ static void wander(lv_timer_t *timer)
         for (int i = 0; i < count; i++) {
             if (samples[i] == '+' || samples[i] == '-') {
                 aerocub_report_direct_gaze(samples[i] == '+');
+            } else if (samples[i] == '?') {
+                ESP_LOGI(TAG, "budget: lvgl_stack=%u internal=%zu psram=%zu dma_block=%zu",
+                         (unsigned)uxTaskGetStackHighWaterMark(NULL),
+                         heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                         heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
             }
         }
     }
@@ -1069,4 +1078,7 @@ void app_main(void)
     }
     bsp_display_unlock();
     board_io_start();
+#if CONFIG_AEROCUB_SIMULATOR
+    ESP_LOGI(TAG, "budget: main_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
 }

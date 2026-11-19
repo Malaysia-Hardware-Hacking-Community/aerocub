@@ -1,0 +1,136 @@
+name: Firmware CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: ESP-Mosaico builds and budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      ESP_IDF_REV: 2b10d1278a547f5dc92efbe516144b4ae85f80cb
+      CCACHE_MAXSIZE: 250M
+      ESP32SIM_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: '3.12'
+
+      - name: Set toolchain and cache paths
+        run: |
+          {
+            echo "IDF_PATH=$RUNNER_TEMP/esp-idf"
+            echo "IDF_TOOLS_PATH=$RUNNER_TEMP/esp-idf-tools"
+            echo "IDF_COMPONENT_CACHE_PATH=$RUNNER_TEMP/esp-idf-components"
+            echo "CCACHE_DIR=$RUNNER_TEMP/aerocub-ccache"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v5
+        id: sdk
+        with:
+          path: |
+            ${{ env.IDF_PATH }}
+            ${{ env.IDF_TOOLS_PATH }}
+          key: idf-${{ runner.os }}-${{ runner.arch }}-ubuntu2404-${{ env.ESP_IDF_REV }}-${{ steps.python.outputs.python-version }}
+
+      - name: Install pinned ESP-IDF
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          git init "$IDF_PATH"
+          git -C "$IDF_PATH" remote add origin https://github.com/espressif/esp-idf.git
+          git -C "$IDF_PATH" fetch --depth=1 origin "$ESP_IDF_REV"
+          git -C "$IDF_PATH" checkout --detach FETCH_HEAD
+          git -C "$IDF_PATH" submodule update --init --recursive --depth=1 --jobs 8
+          "$IDF_PATH/install.sh" esp32s31
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.IDF_COMPONENT_CACHE_PATH }}
+          key: components-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('firmware/dependencies.lock', 'firmware/main/idf_component.yml') }}
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ env.ESP_IDF_REV }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-${{ env.ESP_IDF_REV }}-
+
+      - name: Install build tools and esp32sim
+        run: |
+          for tool in ccache flex bison gperf ninja; do
+            command -v "$tool" >/dev/null && continue
+            sudo apt-get update
+            sudo apt-get install -y ccache flex bison gperf ninja-build
+            break
+          done
+          cd "$RUNNER_TEMP"
+          archive="esp32sim-${ESP32SIM_VERSION}-linux-x86_64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/mikroverk/esp32sim/releases/download/v${ESP32SIM_VERSION}/$archive" -o "$archive"
+          echo "9c8a963cc2945c127e96726104ff48129b2122032ddc532726ffdbd400ad6849  $archive" | sha256sum --check
+          tar -xzf "$archive"
+          echo "$RUNNER_TEMP/${archive%.tar.gz}" >> "$GITHUB_PATH"
+
+      - name: Build board and simulator firmware
+        id: build
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py --preview --ccache build
+          idf.py --preview --ccache -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
+            -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.sim.defaults' build
+          git diff --exit-code -- dependencies.lock
+          echo "AEROCUB_ROM=${ESP_ROM_ELF_DIR%/}/esp32s31_rev0_rom.elf" >> "$GITHUB_ENV"
+
+      - name: Measure touch-to-display latency and CPU work
+        id: latency
+        working-directory: firmware
+        run: node sim/latency.mjs "$AEROCUB_ROM" 2>&1 | tee build/sim/latency.txt
+
+      - name: Smoke-test the board emulator
+        id: smoke
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: firmware
+        run: sh sim/smoke.sh "$AEROCUB_ROM"
+
+      - name: Enforce CPU and memory budgets
+        if: ${{ !cancelled() && steps.latency.outcome == 'success' && steps.smoke.outcome == 'success' }}
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          python sim/check_budgets.py | tee build/sim/budgets.txt
+
+      - name: Upload emulator reports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: emulator-reports
+          path: |
+            firmware/build/sim/latency.log
+            firmware/build/sim/latency.txt
+            firmware/build/sim/smoke.log
+            firmware/build/sim/budgets.txt
+            firmware/build/sim/screen.png
+          retention-days: 7

@@ -87,3 +87,18 @@ In esp32sim v0.4.0, 24 Care menu toggles measured the time from touch release to
 | Profiled instructions over 13 emulated seconds | 1.69 billion | 997 million |
 
 The performance build leaves 22% of the app partition free. Touch and display timing on the physical board still needs measurement.
+
+## Continuous integration
+
+GitHub Actions builds both firmware variants with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock.
+
+Each build has a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI uses the smoke run to check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and a screenshot.
+
+After building both variants, run the same checks locally from `firmware/` with Node.js 22+ and the ESP-IDF environment active.
+
+```sh
+rom=/path/to/roms/esp32s31_rev0_rom.elf
+node sim/latency.mjs "$rom"
+sh sim/smoke.sh "$rom"
+python sim/check_budgets.py
+```
