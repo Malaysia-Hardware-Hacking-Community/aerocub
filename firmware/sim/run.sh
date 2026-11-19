@@ -9,7 +9,7 @@ fi
 rom=$1
 shift
 sim=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-build="$sim/../build/sim"
+build=${AEROCUB_SIM_BUILD:-"$sim/../build/sim"}
 set -- esp32sim-s31 --board mosaico --boot rom --rom "$rom" \
     --bootloader "$build/bootloader/bootloader.bin" \
     --ptable "$build/partition_table/partition-table.bin" \

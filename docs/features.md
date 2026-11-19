@@ -77,6 +77,12 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 - The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
+### Docked visits
+
+Two physically docked kits running the linked build negotiate a contact session over ESP-NOW. Each pet waves and gets a small happiness boost when a neighbor joins. Tapping the pet sends a greeting on its committed edges. The receiver shows a wave and thought bubble. A release or expired session ends the visit.
+
+The firmware uses Espressif’s magnetic classifier and session handshake. A dedicated task polls the sensors and handles bounded message queues. The radio starts on confirmed contact and stops after the last neighbor is removed. Test changes to pairing and greeting with the mock neighbor, then check calibration, alignment, and radio behavior on two kits. [Build and test a visit](bring-up.md#let-two-pets-visit)
+
 ### Voice and optional backend
 
 The optional board build uses ESP-SR MultiNet7 to recognize configured English phrases on the ESP32-S31. The USB PocketSphinx relay provides the same pet topics and runs in the emulator. Both paths send a recognized topic to the firmware, which selects a reply from live pet state and displays it in the thought bubble. The CI voice test exercises the relay path from an I2S microphone fixture to the displayed reply. [Voice setup](bring-up.md#talk-to-the-pet)

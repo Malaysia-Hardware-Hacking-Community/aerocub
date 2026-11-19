@@ -1,0 +1,5 @@
+dependencies:
+  mosaico_peer_link:
+    git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+    path: components/mosaico_peer_link
+    version: 841f6245850e84ec210ec1818db148e9c3172e4e

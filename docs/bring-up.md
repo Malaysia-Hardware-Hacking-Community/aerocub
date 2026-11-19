@@ -64,6 +64,29 @@ Install the relay’s Python environment from the repository root. Close the ser
 
 If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
 
+## Let two pets visit
+
+Build and flash the linked profile on both ESP-Mosaico kits. Use the flash command so ESP-IDF also writes the linked profile’s partition table.
+
+```sh
+cd firmware
+idf.py --preview -B build/link -D AEROCUB_PET_LINK=ON -p PORT flash monitor
+```
+
+Start both kits separately on a non-ferromagnetic surface. Wait for `Ready to dock` on each serial monitor, then bring one kit’s right edge against the other’s left edge. The pets wave and announce the visit in their thought bubbles when the boards pair. Tap your pet to send a wave to its docked neighbors. Separate the kits to end the visit. Attach one neighbor at a time so the boards can identify each contact. The kit-to-kit link uses local ESP-NOW and works without a Wi-Fi access point. [Espressif’s docking example](https://github.com/esp-mosaico/esp-mosaico-bsp/tree/841f6245850e84ec210ec1818db148e9c3172e4e/examples/magnetic_interaction_demo)
+
+The linked profile supports the USB voice relay. For on-device speech recognition as well, use `-B build/voice-link` and add `-D AEROCUB_LOCAL_VOICE=ON` to the flash command.
+
+To mock a visit in esp32sim, build the linked simulator profile and run the visit test. It exercises the contact handshake, greetings in both directions, separation, and reconnect with a simulated neighbor.
+
+```sh
+idf.py --preview -B build/link-sim -D AEROCUB_PET_LINK=ON \
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.link.defaults;sdkconfig.sim.defaults' build
+sh sim/pet_link.sh /path/to/esp32s31_rev0_rom.elf
+```
+
+For a manual preview, run `sim/run.sh` with `AEROCUB_SIM_BUILD=build/link-sim`. Send `[` on UART0 to dock, `^` for a greeting from the mock neighbor, and `]` to separate.
+
 ## Emulate the board
 
 Download and unpack [esp32sim v0.4.0](https://github.com/mikroverk/esp32sim/releases/tag/v0.4.0) for your platform. Add the directory containing `esp32sim-s31` to `PATH`. The release includes a script that downloads and checksums Espressif's ROM files.
@@ -113,7 +136,7 @@ The performance build leaves 22% of the app partition free. Touch and display ti
 
 ## Continuous integration
 
-GitHub Actions builds both firmware variants with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock.
+GitHub Actions builds the standard board and simulator firmware with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock. The workflow also builds the linked board and simulator firmware and runs the docked-visit test.
 
 Each build has a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs the original smoke test and a voice turn that feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both runs check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and screenshots.
 
