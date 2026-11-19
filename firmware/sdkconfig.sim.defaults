@@ -1,0 +1,5 @@
+# The emulator's LEDC model lacks the fade-completion interrupt the BSP waits for.
+CONFIG_BSP_VCC_3V3_RAMP_MS=0
+# Skip the startup memory scan to keep simulated boots short.
+CONFIG_SPIRAM_MEMTEST=n
+CONFIG_AEROCUB_SIMULATOR=y

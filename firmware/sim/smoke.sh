@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: sh firmware/sim/smoke.sh /path/to/esp32s31_rev0_rom.elf" >&2
+    exit 2
+fi
+
+rom=$1
+case "$rom" in
+    /*) ;;
+    *) rom="$PWD/$rom" ;;
+esac
+
+cd "$(dirname "$0")/.."
+build=build/sim
+log=$build/smoke.log
+if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 20 \
+    --tft-png "$build/screen.png" >"$log" 2>&1; then
+    cat "$log" >&2
+    exit 1
+fi
+
+events=$(sed -nE 's/^.* aerocub: ((ready|touch):.*)$/\1/p' "$log" | tr -d '\r')
+places=$(sed -nE 's/^.* aerocub: enclosure: (.*)$/\1/p' "$log" | tr -d '\r')
+if [ "$events" != 'ready: enclosure touch enabled
+touch: happy
+touch: curious' ] ||
+    [ "$places" != 'Meadow
+Lagoon
+Glasshouse' ] ||
+    ! grep -Fq 'aerocub: roam: exploring ' "$log" ||
+    ! grep -Fq 'aerocub: roam: guided 295,350' "$log" ||
+    ! grep -Fq 'aerocub: roam: reached 295,350' "$log" ||
+    ! grep -Fq 'aerocub: rest: Fountain' "$log" ||
+    ! grep -Fq 'aerocub: rest: energy ' "$log" ||
+    ! grep -Fq 'aerocub: roam: dash 310,361' "$log" ||
+    ! awk '/\[script\] t=17\.600s/ { sustained = 1 }
+           /aerocub: attention: wave\r?$/ { if (!sustained) exit 1; waves++ }
+           END { exit waves != 1 }' "$log" ||
+    ! grep -Fq 'aerocub: attention: wave ended' "$log" ||
+    ! grep -Eq '^\[emu\] mosaico: CO5300 [1-9][0-9]* RAMWR, [1-9][0-9]* pixels;' "$log" ||
+    grep -Eq 'Draw bitmap failed|Guru Meditation Error' "$log" ||
+    ! grep -Fxq "[emu] wrote $build/screen.png" "$log" ||
+    [ ! -s "$build/screen.png" ]; then
+    cat "$log" >&2
+    exit 1
+fi
+
+printf '%s\n' "$events" 'Walking, enclosure switching, landmark rest, dash, and gaze gating passed.' \
+    "Display capture saved to $build/screen.png"
