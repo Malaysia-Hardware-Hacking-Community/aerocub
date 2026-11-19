@@ -5,10 +5,10 @@
 #include <stdbool.h>
 #include <string.h>
 
-enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9 };
+enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9, FACE_PIXELS = 768 };
 
 typedef enum { GEL, SHELL, CHASSIS, FACE } material_t;
-typedef enum { OPEN_MESH, SOLID_MESH, SHELL_MESH } mesh_t;
+typedef enum { OPEN_MESH, SOLID_MESH, SHELL_MESH, FACE_MESH } mesh_t;
 
 typedef struct {
     float x, y, z;
@@ -50,6 +50,13 @@ static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
 };
 
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
+_Static_assert(BLOB_WIDTH * BLOB_HEIGHT <= UINT16_MAX, "Face pixel index must fit in 16 bits");
+static const uint32_t face_ink = 0x07242F;
+static struct {
+    uint32_t under[FACE_PIXELS];
+    uint16_t index[FACE_PIXELS];
+    unsigned count;
+} face_pixels;
 // Each mesh finishes with the two rings before the renderer starts another.
 static vertex_t rings[2][SIDES];
 static uint32_t *frame;
@@ -83,6 +90,9 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
         .alpha = 255.0f,
     };
 
+    if (material == FACE) {
+        return result;
+    }
     if (material == SHELL) {
         const float pearl = render_min(1.0f, point.y / 65.0f);
         const float glint = 98.0f * highlight + 25.0f * rim * rim * render_max(ny, 0.0f);
@@ -91,10 +101,6 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
         result.blue = 151.0f + 56.0f * pearl + 28.0f * light + glint * 0.33f;
         const float frosting = render_min(1.0f, point.y / 50.0f);
         result.alpha = render_min(255.0f, 128.0f + 127.0f * frosting + 48.0f * rim);
-    } else if (material == FACE) {
-        result.red = 7;
-        result.green = 36;
-        result.blue = 47;
     } else if (material == CHASSIS) {
         result.red = 30.0f + 31.0f * light;
         result.green = 92.0f + 57.0f * light;
@@ -104,7 +110,7 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
         result.green = 122.0f + 68.0f * light + 51.0f * highlight + 13.0f * rim;
         result.blue = 151.0f + 59.0f * light + 34.0f * highlight + 11.0f * rim;
     }
-    if (material != FACE && color != BLOB_AQUA) {
+    if (color != BLOB_AQUA) {
         const vec3_t shift = color_shifts[color];
         const float saturation = render_max(0.0f, result.blue - result.red);
         result.red += shift.x * saturation;
@@ -121,7 +127,7 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
     const float acx = c->x - a->x;
     const float acy = c->y - a->y;
     const float area = abx * acy - aby * acx;
-    if ((mesh != OPEN_MESH && area > 0.0f) || fabsf(area) < 0.01f) {
+    if (((mesh == SOLID_MESH || mesh == SHELL_MESH) && area > 0.0f) || fabsf(area) < 0.01f) {
         return;
     }
 
@@ -147,6 +153,17 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
             const int i = row_start + x;
             const uint16_t depth = (uint16_t)(128.0f * (u * a->depth + v * b->depth + w * c->depth));
             if (depth <= depth_buffer[i]) {
+                continue;
+            }
+            if (mesh == FACE_MESH) {
+                // Keep the body depth intact so an expression can repaint just its marks.
+                if (depth_buffer[i] && (frame[i] & 0xFFFFFF) != face_ink &&
+                    face_pixels.count < FACE_PIXELS) {
+                    const unsigned slot = face_pixels.count++;
+                    face_pixels.index[slot] = i;
+                    face_pixels.under[slot] = frame[i];
+                    frame[i] = (frame[i] & 0xFF000000) | face_ink;
+                }
                 continue;
             }
             depth_buffer[i] = depth;
@@ -244,26 +261,112 @@ static void face_oval(float x, float y, float width, float height)
     for (int i = 1; i <= SIDES; i++) {
         const int slot = i % SIDES;
         const vertex_t next = face_point(x + width * circle_x[slot], y + height * circle_z[slot]);
-        triangle(&center, &last, &next, OPEN_MESH);
+        triangle(&center, &last, &next, FACE_MESH);
         last = next;
     }
 }
 
-static void arm(int side, float swing, float reach, float wave)
+static void face_arc(float x, float y, float width, float rise)
 {
-    const float extension = -1.0f + 37.0f * reach;
-    const float hang = 35.0f - 28.0f * reach - 32.0f * wave;
-    const float forward = 29.0f - 4.0f * reach;
+    vertex_t previous_top = face_point(x - width, y + rise + 0.75f);
+    vertex_t previous_bottom = face_point(x - width, y + rise - 0.75f);
+    for (int i = 1; i <= 8; i++) {
+        const float t = i * 0.25f - 1.0f;
+        const float center = y + rise * t * t;
+        const float thickness = 1.1f - 0.35f * t * t;
+        const vertex_t top = face_point(x + width * t, center + thickness);
+        const vertex_t bottom = face_point(x + width * t, center - thickness);
+        triangle(&previous_top, &previous_bottom, &top, FACE_MESH);
+        triangle(&previous_bottom, &bottom, &top, FACE_MESH);
+        previous_top = top;
+        previous_bottom = bottom;
+    }
+}
+
+static void extend_face_bounds(blob_face_bounds_t *bounds)
+{
+    for (unsigned i = 0; i < face_pixels.count; i++) {
+        const int x = face_pixels.index[i] % BLOB_WIDTH;
+        const int y = face_pixels.index[i] / BLOB_WIDTH;
+        if (x < bounds->x1) bounds->x1 = x;
+        if (x > bounds->x2) bounds->x2 = x;
+        if (y < bounds->y1) bounds->y1 = y;
+        if (y > bounds->y2) bounds->y2 = y;
+    }
+}
+
+void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
+{
+    if (bounds) {
+        *bounds = (blob_face_bounds_t){.x1 = BLOB_WIDTH, .y1 = BLOB_HEIGHT, .x2 = -1, .y2 = -1};
+        extend_face_bounds(bounds);
+    }
+    while (face_pixels.count) {
+        const unsigned slot = --face_pixels.count;
+        frame[face_pixels.index[slot]] = face_pixels.under[slot];
+    }
+    const float look = face.look;
+    float left_height = 6.4f, right_height = 5.7f;
+    float left_y = 68.0f, right_y = 66.0f;
+    switch (face.expression) {
+    case BLOB_SMILING:
+        left_height = 4.4f;
+        right_height = 4.0f;
+        break;
+    case BLOB_CURIOUS:
+        left_y += 2.0f;
+        right_height = 3.6f;
+        break;
+    case BLOB_ALERT:
+        left_height = 7.0f;
+        right_height = 6.5f;
+        break;
+    case BLOB_SLEEPY:
+        left_height = 2.8f;
+        right_height = 2.4f;
+        left_y -= 2.0f;
+        right_y -= 2.0f;
+        break;
+    default:
+        break;
+    }
+    if (face.blink >= 7) {
+        const float curve = face.expression == BLOB_SMILING ? -1.5f : 0.9f;
+        face_arc(-13.0f + look, left_y, 4.5f, curve);
+        face_arc(13.0f + look, right_y, 4.2f, curve);
+    } else {
+        const float openness = (8 - face.blink) / 8.0f;
+        face_oval(-13.0f + look, left_y, 5.0f, left_height * openness);
+        face_oval(13.0f + look, right_y, 4.6f, right_height * openness);
+    }
+    if (face.mouth) {
+        face_oval(0, 47.0f, face.expression == BLOB_SLEEPY ? 6.4f : 4.5f, face.mouth);
+    } else if (face.expression == BLOB_SMILING) {
+        face_arc(0, 46.0f, 8.0f, 3.6f);
+    } else if (face.expression == BLOB_CURIOUS || face.expression == BLOB_ALERT) {
+        face_oval(look * 0.5f, 47.5f, 2.8f, 2.0f);
+    }
+    if (bounds) {
+        extend_face_bounds(bounds);
+    }
+}
+
+static void arm(int side, float swing, float reach, float wave, float sway)
+{
+    const float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
+    const float hang = 35.0f - 27.0f * reach - 46.0f * wave;
+    const float forward = 29.0f + 12.0f * reach + 1.2f * swing;
+    const float lift = 0.35f * fabsf(swing);
     vec3_t center = {0};
     for (int row = 0; row < ARM_RINGS; row++) {
         const float t = (float)row / (ARM_RINGS - 1);
         center = (vec3_t) {
             side * (29.0f + 7.0f * t + extension * t * t),
-            54.0f - hang * t + swing * t * t,
+            54.0f - hang * t + lift * t * t,
             -8.0f + forward * t * t,
         };
         const float tangent_x = 7.0f + 2.0f * extension * t;
-        const float tangent_y = -hang + 2.0f * swing * t;
+        const float tangent_y = -hang + 2.0f * lift * t;
         const float length = sqrtf(tangent_x * tangent_x + tangent_y * tangent_y);
         const float width = 4.9f + 1.7f * t;
         vertex_t *ring = rings[row % 2];
@@ -288,7 +391,7 @@ static void arm(int side, float swing, float reach, float wave)
          (vec3_t){4, 4.5f, 5}, GEL);
 }
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose)
+void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face)
 {
     if (!geometry_ready) {
         for (int i = 0; i < SIDES; i++) {
@@ -304,36 +407,34 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose)
         geometry_ready = true;
     }
     frame = pixels;
+    face_pixels.count = 0;
     color = (unsigned)pose.color < BLOB_COLOR_COUNT ? pose.color : BLOB_AQUA;
     memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
     memset(depth_buffer, 0, sizeof(depth_buffer));
     yaw_cos = cosf(pose.yaw * 0.0174533f);
     yaw_sin = sinf(pose.yaw * 0.0174533f);
     const float roll = pose.bank * 0.0174533f;
-    bank_cos = cosf(roll);
-    bank_sin = sinf(roll);
     const float progress = pose.sit / (float)BLOB_SIT_MAX;
     const float sit = progress * progress * (3.0f - 2.0f * progress);
-    const float seated_scale = 1.0f - BLOB_SIT_DROP * sit / 94.0f;
-    const float stance = 19.0f + 4.0f * sit;
+    const float stance = 19.0f + 2.0f * sit;
 
+    bank_cos = 1.0f;
+    bank_sin = 0.0f;
     body_height_scale = 1.0f;
     for (int i = 0; i < 2; i++) {
         foot_x = pose.feet[i].x;
         foot_y = pose.feet[i].y - pose.feet[i].lift;
-        oval((vec3_t){i ? stance : -stance, 8, 11.0f + 17.0f * sit},
-             (vec3_t){12, 5.5f, 15.0f + 3.0f * sit}, GEL);
+        oval((vec3_t){i ? stance : -stance, 8, 11.0f + 9.0f * sit},
+             (vec3_t){12, 5.5f, 15.0f + 2.0f * sit}, GEL);
     }
     foot_x = 0;
     foot_y = 0;
-    body_height_scale = seated_scale;
+    bank_cos = cosf(roll);
+    bank_sin = sinf(roll);
+    body_height_scale = 1.0f - (BLOB_SIT_DROP * sit + pose.squash) / 94.0f;
     oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
-    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0);
-    arm(1, -pose.arm_swing, render_max(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
+    arm(-1, pose.arm_swing, pose.reach / 12.0f, 0, 0);
+    arm(1, -pose.arm_swing, pose.reach / 12.0f, pose.wave / 12.0f, pose.wave_sway);
     shell();
-    face_oval(-13, 68, 5.0f, 6.4f);
-    face_oval(13, 66, 4.6f, 5.7f);
-    if (pose.bite) {
-        face_oval(0, 47, 5.0f, pose.bite);
-    }
+    blob_face_render(face, NULL);
 }

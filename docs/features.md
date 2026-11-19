@@ -74,12 +74,21 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 
 - Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
 - The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
+- The pet blinks and glances during quiet moments. It smiles or tilts its head when petted, widens its eyes during play and voice input, and yawns as it settles into a sit. Its upper body shifts over planted feet. It lifts the dew to sip and raises its arm before waving. Expression-only updates reuse the rendered body.
 - The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
+Run the renderer check from the repository root to verify face refreshes, sprite bounds, occlusion, and foot contact.
+
+```sh
+cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
+  firmware/main/blob_model.c -lm -o /tmp/aerocub-check-pet-model
+/tmp/aerocub-check-pet-model
+```
+
 ### Docked visits
 
-Two physically docked kits running the linked build negotiate a contact session over ESP-NOW. Each pet waves and gets a small happiness boost when a neighbor joins. Tapping the pet sends a greeting on its committed edges. The receiver shows a wave and thought bubble. A release or expired session ends the visit.
+Two physically docked kits running the linked build negotiate a contact session over ESP-NOW. Each pet waves and gets a small happiness boost when a neighbor joins. Tapping the pet sends a greeting on its committed edges. The receiver shows a thought bubble and finishes any current walk before waving. A release or expired session ends the visit.
 
 The firmware uses Espressif’s magnetic classifier and session handshake. A dedicated task polls the sensors and handles bounded message queues. The radio starts on confirmed contact and stops after the last neighbor is removed. Test changes to pairing and greeting with the mock neighbor, then check calibration, alignment, and radio behavior on two kits. [Build and test a visit](bring-up.md#let-two-pets-visit)
 
