@@ -35,20 +35,30 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 | --- | --- | --- |
 | 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | A cold boot draws the 3D pet. It walks, sits on its own, and reacts to petting. The user can switch enclosures from the inset bottom tabs. A missing touch device still displays the enclosure and is reported in the serial log. |
 | 2 | Run the same source on an emulated Mosaico with scripted touch and gaze observations. | The emulator boots the ESP-IDF image, switches all three enclosures, verifies guide, dash, rest, and sustained-gaze wave behavior, and saves a screenshot. A physical flash and touchscreen check verify board bring-up. |
-| 3 | Add local care, motion, and a persistent save. | Feed, pet and face-down sleep work with Wi-Fi off. Reboot restores the last valid save. Event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
+| 3 | Add button-driven care, motion, and a persistent save. | Feed, Play, Clean, petting, and face-down sleep work with Wi-Fi off. Reboot restores the last valid save. Event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
 | 4 | Add one live push-to-talk turn and an offline response. | Hold and release once to hear a short answer that uses current mood. Repeat after disconnecting Wi-Fi and see the offline state. |
 | 5 | Add the hourly routine and use it in personality. | A seeded routine changes a greeting or local idle mood after reboot. |
 
+### Next care tasks
+
+Put three labeled buttons in a compact **Care** menu using the display's aqua styling. Implement them in this order.
+
+- [ ] **Feed** gives the pet food, lowers hunger, and plays a short eating reaction.
+- [ ] **Play** starts a short play interaction that raises happiness and bond and uses some energy.
+- [ ] **Clean** restores cleanliness and shows a short washing reaction. Cleanliness decreases over time so the pet can need cleaning again.
+
+Script a tap on each button in the emulator. Check that each tap triggers one reaction and the intended state change while offline.
+
 ### Pet core and persistence
 
-- Start with hunger 20, energy 80, happiness 75 and bond 0. Clamp every value to 0–100. Higher hunger means the pet needs food. For each whole awake minute add 1 hunger and subtract 1 energy and happiness. For each sleeping minute add 3 energy and 1 hunger. Compute elapsed minutes from monotonic time so timer jitter does not change a rate.
+- Start with hunger 20, energy 80, happiness 75, bond 0, and cleanliness 100. Clamp every value to 0–100. Higher hunger means the pet needs food. For each whole awake minute add 1 hunger and subtract 1 energy and happiness. For each sleeping minute add 3 energy and 1 hunger. Compute elapsed minutes from monotonic time so timer jitter does not change a rate.
 - Feeding reduces hunger by 25. Petting adds 8 happiness and 2 bond. Accept care actions at most once per second. In descending priority the moods are sleeping, startled for three seconds after a shake, hungry at hunger 70 or higher, tired at energy 25 or lower, happy at happiness 75 or higher, and curious.
 - Use the BSP’s NAND storage component with two save files. Alternate writes and close the new file before advancing the saved generation. Include a schema version, generation, payload length, and checksum. On boot, select the newest valid supported record or start with defaults. Checkpoint dirty state once per minute and before orderly sleep; a sudden power loss can drop the latest interval. Time decay resumes from boot unless a reliable wall clock is available.
 - Test rate calculations with a fake clock, clamping, care cooldown, mood priority, unsupported schema, and recovery with the newest save truncated. Test a power cut during a write on the board.
 
 ### Senses and physical feedback
 
-- Use a face tap for petting and a separate labeled feed action when the pet core lands. Recognize one action on release. Reserve the AI button for push-to-talk and act on debounced edges.
+- Use a face tap for petting and labeled buttons for care. Recognize one action on release. Reserve the AI button for push-to-talk and act on debounced edges.
 - Sample movement at 25 Hz. Start from the BSP gesture example and log readings while the board is laid down, picked up, and shaken. Require a stable face-down orientation for two seconds before sleeping and a stable face-up orientation for one second before waking. Add a one-second shake cooldown. Tune thresholds on actual hardware.
 - Calculate a local RMS level from 20 ms PCM frames outside voice turns and speaker playback. Aggregate one-second buckets and persist only the levels. Poll battery every 30 seconds and mark its reading stale after two missed polls. Keep it independent of pet energy.
 - Use a 60 ms haptic pulse for accepted touch or shake, with at most one pulse per second. Physical testing covers false gestures, haptic feedback, microphone gain, and battery readings. [BSP examples](https://github.com/esp-mosaico/esp-mosaico-bsp/tree/841f6245850e84ec210ec1818db148e9c3172e4e/examples)
