@@ -232,7 +232,7 @@ static vertex_t face_point(float x, float y)
     return project((vec3_t){x, y, z + 0.7f}, (vec3_t){0, 0, 1}, FACE);
 }
 
-static void eye(float x, float y, float width, float height)
+static void face_oval(float x, float y, float width, float height)
 {
     const vertex_t center = face_point(x, y);
     vertex_t last = face_point(x + width, y);
@@ -327,6 +327,9 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose)
     arm(-1, pose.arm_swing, pose.reach / 12.0f, 0);
     arm(1, -pose.arm_swing, fmaxf(pose.reach, pose.wave) / 12.0f, pose.wave / 12.0f);
     shell();
-    eye(-13, 68, 5.0f, 6.4f);
-    eye(13, 66, 4.6f, 5.7f);
+    face_oval(-13, 68, 5.0f, 6.4f);
+    face_oval(13, 66, 4.6f, 5.7f);
+    if (pose.bite) {
+        face_oval(0, 47, 5.0f, pose.bite);
+    }
 }

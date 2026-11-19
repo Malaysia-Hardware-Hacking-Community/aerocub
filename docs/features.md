@@ -15,7 +15,7 @@ The demo starts with a pet that boots offline, shows its mood, and reacts on the
 
 C fits the current scope with the fewest integration choices. A future component can use C++ behind a C interface if a required SDK uses it or RAII materially simplifies a resource lifecycle. Compare map size, internal heap low-water mark, stack margins, and p95 event latency on the same hardware and workload before making that change. These are design judgments. A head-to-head board benchmark remains open.
 
-## Data flow
+## Planned data flow
 
 ```mermaid
 flowchart LR
@@ -39,15 +39,15 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 | 4 | Add one live push-to-talk turn and an offline response. | Hold and release once to hear a short answer that uses current mood. Repeat after disconnecting Wi-Fi and see the offline state. |
 | 5 | Add the hourly routine and use it in personality. | A seeded routine changes a greeting or local idle mood after reboot. |
 
-### Next care tasks
+### Care controls
 
-Put three labeled buttons in a compact **Care** menu using the display's aqua styling. Implement them in this order.
+The aqua-styled **Care** menu works offline and shows hunger, happiness, and cleanliness.
 
-- [ ] **Feed** gives the pet food, lowers hunger, and plays a short eating reaction.
-- [ ] **Play** starts a short play interaction that raises happiness and bond and uses some energy.
-- [ ] **Clean** restores cleanliness and shows a short washing reaction. Cleanliness decreases over time so the pet can need cleaning again.
+- **Feed** gives the pet a snack, lowers hunger by 25, and plays an eating reaction.
+- **Play** tosses a ball for the pet to chase. Catching it adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15.
+- **Clean** restores cleanliness and plays a washing reaction. While the pet is running, hunger rises and cleanliness falls by one each minute.
 
-Script a tap on each button in the emulator. Check that each tap triggers one reaction and the intended state change while offline.
+The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
 
 ### Pet core and persistence
 

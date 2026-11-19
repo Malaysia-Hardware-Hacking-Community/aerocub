@@ -15,7 +15,7 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/smoke.log
-if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 26.5 \
+if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 33 \
     --i2s-tone 0:900:0.25 --wav "$build/audio.wav" \
     --tft-png "$build/screen.png" >"$log" 2>&1; then
     cat "$log" >&2
@@ -24,6 +24,7 @@ fi
 
 events=$(sed -nE 's/^.* aerocub: ((ready|touch):.*)$/\1/p' "$log" | tr -d '\r')
 places=$(sed -nE 's/^.* aerocub: enclosure: (.*)$/\1/p' "$log" | tr -d '\r')
+care=$(sed -nE 's/^.* aerocub: care: (.*) energy=[0-9]+.*$/\1/p' "$log")
 if [ "$events" != 'ready: enclosure touch enabled
 touch: happy
 touch: curious' ] ||
@@ -32,6 +33,12 @@ Lagoon
 Glasshouse
 Meadow
 Lagoon' ] ||
+    [ "$care" != 'feed hunger=0 happiness=75 bond=0 cleanliness=100
+play hunger=0 happiness=87 bond=4 cleanliness=85
+clean hunger=0 happiness=87 bond=4 cleanliness=100' ] ||
+    ! awk '/aerocub: care: feed / { before = substr($NF, 8) + 0 }
+           /aerocub: care: play / { spent = before > substr($NF, 8) + 0 }
+           END { exit !spent }' "$log" ||
     ! grep -Fq 'aerocub: roam: exploring ' "$log" ||
     ! grep -Fq 'aerocub: roam: guided 295,350' "$log" ||
     ! grep -Fq 'aerocub: roam: reached 295,350' "$log" ||
@@ -73,5 +80,5 @@ with wave.open(sys.argv[1], "rb") as audio:
         raise SystemExit("Speaker capture is silent")
 PY
 
-printf '%s\n' "$events" 'Touch, roaming, pet colors, simulated gaze, hardware buttons, motor, and audio passed.' \
+printf '%s\n' "$events" 'Touch, care buttons, roaming, pet colors, simulated gaze, hardware buttons, motor, and audio passed.' \
     "Captures saved to $build/screen.png and $build/audio.wav"
