@@ -85,6 +85,9 @@ static void check_audio(void *context)
         if (playback) {
             esp_codec_dev_close(speaker);
         }
+#if CONFIG_AEROCUB_SIMULATOR
+        ESP_LOGI(TAG, "budget: audio_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
     }
 }
 

@@ -1,17 +1,18 @@
 #include "care_objects.h"
+#include "render_math.h"
 
 #include <math.h>
 
 static uint32_t shade(uint32_t color, float nx, float ny, float nz, float seam, float coverage)
 {
-    const float light = seam * (0.57f + 0.43f * fmaxf(0.0f, -0.45f * nx + 0.54f * ny + 0.7f * nz));
-    const float shine = fmaxf(0.0f, -0.33f * nx + 0.41f * ny + 0.85f * nz);
+    const float light = seam * (0.57f + 0.43f * render_max(0.0f, -0.45f * nx + 0.54f * ny + 0.7f * nz));
+    const float shine = render_max(0.0f, -0.33f * nx + 0.41f * ny + 0.85f * nz);
     const float shine4 = shine * shine * shine * shine;
     const float gloss = 105.0f * shine4 * shine4 * shine4;
-    const uint32_t alpha = 255.0f * fminf(1.0f, coverage);
-    const uint32_t red = fminf(255.0f, ((color >> 16) & 255) * light + gloss);
-    const uint32_t green = fminf(255.0f, ((color >> 8) & 255) * light + gloss);
-    const uint32_t blue = fminf(255.0f, (color & 255) * light + gloss);
+    const uint32_t alpha = 255.0f * render_min(1.0f, coverage);
+    const uint32_t red = render_min(255.0f, ((color >> 16) & 255) * light + gloss);
+    const uint32_t green = render_min(255.0f, ((color >> 8) & 255) * light + gloss);
+    const uint32_t blue = render_min(255.0f, (color & 255) * light + gloss);
     return (alpha << 24) | (red << 16) | (green << 8) | blue;
 }
 
@@ -36,12 +37,15 @@ void beach_ball_render(uint32_t *pixels, int angle)
             const float tx = nx * cos_spin - nz * sin_spin;
             const float facing = nx * sin_spin + nz * cos_spin;
             const float pole = 0.82f * ny + 0.57f * facing;
-            const float longitude = atan2f(0.82f * facing - 0.57f * ny, tx);
-            const float sector = (longitude + 3.14159265f) * 0.95492966f;
-            const int panel = (int)sector;
-            const uint32_t color = fabsf(pole) > 0.956f ? 0xFFF8E7 : panels[panel % 6];
-            const float split = sector - panel;
-            const float seam = split < 0.025f || split > 0.975f ? 0.92f : 1.0f;
+            const float around = 0.82f * facing - 0.57f * ny;
+            const float opposite = fabsf(around);
+            const float diagonal = 1.7320508f * fabsf(tx);
+            // Cross the equally spaced panel boundaries using their slopes.
+            const int sector = opposite >= diagonal ? 1 : (tx < 0.0f ? 0 : 2);
+            const int panel = around < 0.0f ? sector : 5 - sector;
+            const uint32_t color = fabsf(pole) > 0.956f ? 0xFFF8E7 : panels[panel];
+            const float border = render_min(opposite, 0.5f * fabsf(opposite - diagonal));
+            const float seam = border * border < 0.0006852f * (tx * tx + around * around) ? 0.92f : 1.0f;
             *pixels = shade(color, nx, ny, nz, seam, depth * radius / 2.0f);
         }
     }
