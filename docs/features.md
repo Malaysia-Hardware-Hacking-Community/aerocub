@@ -43,8 +43,8 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 
 The aqua-styled **Care** menu works offline and shows hunger, happiness, and cleanliness.
 
-- **Feed** gives the pet a snack, lowers hunger by 25, and plays an eating reaction.
-- **Play** tosses a ball for the pet to chase. Catching it adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15.
+- **Feed** drops golden dew on the floor. The pet approaches and drinks it, lowering hunger by 25.
+- **Play** starts a 3D beach-ball rally. The pet chases the ball and rolls it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
 - **Clean** restores cleanliness and plays a washing reaction. While the pet is running, hunger rises and cleanliness falls by one each minute.
 
 The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
