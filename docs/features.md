@@ -93,7 +93,7 @@ cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
 
 ### Avatar customization
 
-**Customize** opens a full-screen, touch-driven editor on the board and in the emulator. There are three styles each for eyes, mouth, body, arms, hands, and feet, and four colors. Drag the preview or use the arrows to turn the mesh through 360°. Apply keeps the new look across enclosures. Cancel discards the draft. BOOT discards the draft and switches enclosures. Appearance is saved for the running session.
+**Customize** opens a full-screen, touch-driven editor on the board and in the emulator. Eyes, mouth, body, arms, hands, and feet each have three styles and a separate palette with Aqua, Mint, Lilac, Peach, and Default. Body and limb parts on Default follow Base. Default eyes and mouth use the original dark ink, and explicit colors use darker shades of the selected hue to keep expressions readable. Drag the preview or use the arrows to turn the mesh through 360°. Apply keeps the new look across enclosures. Cancel discards the draft. BOOT discards the draft and switches enclosures. Appearance is saved for the running session.
 
 The editor and enclosure share a part catalog, an appearance record, and the same geometric renderer. Body profiles also shape the surface used for eyes, brows, and mouth. Limb variants use the same joints, sole profile, and inner grip alignment. The editor reuses the sprite buffer and updates the preview as you turn it or choose a new style. Its widgets are allocated on entry and released on exit. Needs, movement, and care continue while the editor is open. Appearance across reboots is part of the persistence milestone. [Try the editor](bring-up.md#test-avatar-customization)
 

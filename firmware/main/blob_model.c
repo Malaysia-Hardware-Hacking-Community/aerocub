@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9, FACE_PIXELS = 768 };
+enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9, FACE_PIXELS = 768, FACE_MARK = 0x8000 };
 
 typedef enum { GEL, SHELL, CHASSIS, FACE } material_t;
 typedef enum { OPEN_MESH, SOLID_MESH, SHELL_MESH, FACE_MESH } mesh_t;
@@ -30,7 +30,7 @@ const blob_part_options_t blob_parts[BLOB_PART_COUNT] = {
     [BLOB_PART_ARMS] = {"Arms", 3, {"Classic", "Slim", "Plush"}},
     [BLOB_PART_HANDS] = {"Hands", 3, {"Classic", "Mitts", "Round"}},
     [BLOB_PART_FEET] = {"Feet", 3, {"Stubs", "Paws", "Flippers"}},
-    [BLOB_PART_COLOR] = {"Color", BLOB_COLOR_COUNT, {"Aqua", "Mint", "Lilac", "Peach"}},
+    [BLOB_PART_COLOR] = {"Base", BLOB_COLOR_COUNT, {"Aqua", "Mint", "Lilac", "Peach"}},
 };
 
 const uint32_t blob_swatches[BLOB_COLOR_COUNT] = {0x88E3F0, 0xA5EBC4, 0xDAC2F1, 0xFFC6AA};
@@ -84,9 +84,11 @@ static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
     [BLOB_PEACH] = {1.29f, 0.04f, -0.54f},
 };
 
+// The animation meshes stay below 256 model depth units at the raster's 128× depth scale.
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
 _Static_assert(BLOB_WIDTH * BLOB_HEIGHT <= UINT16_MAX, "Face pixel index must fit in 16 bits");
-static const uint32_t face_ink = 0x07242F;
+static const uint32_t face_inks[BLOB_COLOR_COUNT + 1] = {0x07242F, 0x104B5F, 0x114E37, 0x603178, 0x773423};
+static uint32_t face_ink;
 static struct {
     uint32_t under[FACE_PIXELS];
     uint16_t index[FACE_PIXELS];
@@ -102,6 +104,12 @@ static int foot_x, foot_y;
 static float circle_x[SIDES], circle_z[SIDES];
 static float latitude_y[LATITUDES + 1], latitude_radius[LATITUDES + 1];
 static bool geometry_ready;
+
+static blob_color_t skin_color(blob_part_t part)
+{
+    const unsigned tint = rendered_appearance.tint[part];
+    return tint ? tint - 1 : rendered_appearance.choice[BLOB_PART_COLOR];
+}
 
 static vertex_t project(vec3_t point, vec3_t normal, material_t material)
 {
@@ -193,13 +201,13 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
                 continue;
             }
             if (mesh == FACE_MESH) {
-                // Keep the body depth intact so an expression can repaint just its marks.
-                if (depth_buffer[i] && (frame[i] & 0xFFFFFF) != face_ink &&
-                    face_pixels.count < FACE_PIXELS) {
+                // Projected depths fit in 15 bits. Mark recorded pixels so mixed inks restore only once.
+                if (depth_buffer[i] && face_pixels.count < FACE_PIXELS) {
                     const unsigned slot = face_pixels.count++;
                     face_pixels.index[slot] = i;
                     face_pixels.under[slot] = frame[i];
                     frame[i] = (frame[i] & 0xFF000000) | face_ink;
+                    depth_buffer[i] |= FACE_MARK;
                 }
                 continue;
             }
@@ -346,7 +354,9 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
     }
     while (face_pixels.count) {
         const unsigned slot = --face_pixels.count;
-        frame[face_pixels.index[slot]] = face_pixels.under[slot];
+        const unsigned pixel = face_pixels.index[slot];
+        frame[pixel] = face_pixels.under[slot];
+        depth_buffer[pixel] &= ~FACE_MARK;
     }
     const float look = face.look;
     const unsigned eye_style = rendered_appearance.choice[BLOB_PART_EYES];
@@ -420,6 +430,7 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
     default:
         break;
     }
+    face_ink = face_inks[rendered_appearance.tint[BLOB_PART_EYES]];
     if (face.blink >= 7) {
         const float curve = face.expression == BLOB_SMILING || face.expression == BLOB_SLEEPY ? -1.5f : 0.9f;
         face_arc(-13.0f + look, left_y, 4.5f * eye_width, curve, 0);
@@ -433,6 +444,7 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         face_arc(-13.0f, left_y + brow, 5.3f, -1.1f, brow_tilt);
         face_arc(13.0f, right_y + brow, 5.0f, -1.1f, -brow_tilt);
     }
+    face_ink = face_inks[rendered_appearance.tint[BLOB_PART_MOUTH]];
     if (face.mouth) {
         face_oval(0, 47.0f, (face.expression == BLOB_SLEEPY ? 6.4f : 4.5f) * mouth_width, face.mouth);
     } else if (face.expression == BLOB_SMILING) {
@@ -479,6 +491,7 @@ void blob_scoop_center(int scoop, int *x, int *y)
 
 static void arm(int side, float swing, float reach, float wave, float sway, int scoop)
 {
+    color = skin_color(BLOB_PART_ARMS);
     const unsigned arm_style = rendered_appearance.choice[BLOB_PART_ARMS];
     float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
     float hang = 35.0f - 27.0f * reach - 46.0f * wave;
@@ -522,6 +535,7 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
     }
     const unsigned hand_style = rendered_appearance.choice[BLOB_PART_HANDS];
     const vec3_t palm = palms[hand_style];
+    color = skin_color(BLOB_PART_HANDS);
     // Expand the palm outward so the inner grip surface stays aligned with the dew.
     oval((vec3_t){center.x + side * (palm.x - palms[0].x), center.y, center.z}, palm, GEL);
     oval((vec3_t){center.x - side * 5.0f, center.y + 4.0f, center.z + 3.0f},
@@ -550,7 +564,10 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
         const unsigned option = appearance->choice[i];
         rendered_appearance.choice[i] = option < blob_parts[i].count ? option : 0;
     }
-    color = rendered_appearance.choice[BLOB_PART_COLOR];
+    for (unsigned i = 0; i < BLOB_PART_COLOR; i++) {
+        const unsigned option = appearance->tint[i];
+        rendered_appearance.tint[i] = option <= BLOB_COLOR_COUNT ? option : 0;
+    }
     shell_rings = shells[rendered_appearance.choice[BLOB_PART_BODY]];
     memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
     memset(depth_buffer, 0, sizeof(depth_buffer));
@@ -568,6 +585,7 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
     vec3_t foot = soles[foot_style];
     foot.z += 2.0f * sit;
     const vec3_t sole = {soles[0].x, soles[0].y, soles[0].z + 2.0f * sit};
+    color = skin_color(BLOB_PART_FEET);
     for (int i = 0; i < 2; i++) {
         foot_x = pose.feet[i].x;
         foot_y = pose.feet[i].y - pose.feet[i].lift;
@@ -579,9 +597,11 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
     bank_cos = cosf(roll);
     bank_sin = sinf(roll);
     body_height_scale = 1.0f - (BLOB_SIT_DROP * sit + pose.squash) / 94.0f;
+    color = skin_color(BLOB_PART_BODY);
     oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
     arm(-1, pose.arm_swing, pose.reach / 12.0f, 0, 0, pose.scoop);
     arm(1, -pose.arm_swing, pose.reach / 12.0f, pose.wave / 12.0f, pose.wave_sway, pose.scoop);
+    color = skin_color(BLOB_PART_BODY);
     shell();
     blob_face_render(face, NULL);
 }
