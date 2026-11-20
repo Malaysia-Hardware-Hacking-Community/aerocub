@@ -2,6 +2,7 @@
 #include "care_objects.h"
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -158,6 +159,52 @@ static void check_appearance(void)
     }
 }
 
+static void check_part_tints(void)
+{
+    static uint8_t changed[PIXELS];
+    const blob_face_t smile = {.expression = BLOB_SMILING};
+    const blob_pose_t front = {0};
+    blob_model_render(neutral, front, smile, &classic);
+    for (unsigned part = 0; part < BLOB_PART_COLOR; part++) {
+        blob_appearance_t choice = classic;
+        choice.tint[part] = BLOB_PEACH + 1;
+        blob_model_render(sprite, front, smile, &choice);
+        for (int i = 0; i < PIXELS; i++) {
+            if (sprite[i] != neutral[i]) {
+                changed[i] |= 1U << part;
+            }
+        }
+        choice.tint[part] = BLOB_COLOR_COUNT + 1;
+        blob_model_render(sprite, front, smile, &choice);
+        assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
+    }
+    for (unsigned part = 0; part < BLOB_PART_COLOR; part++) {
+        assert(memchr(changed, 1U << part, sizeof(changed)));
+    }
+
+    blob_appearance_t ink = {.tint[BLOB_PART_EYES] = BLOB_LILAC + 1};
+    blob_model_render(full, front, smile, &ink);
+    ink.tint[BLOB_PART_MOUTH] = BLOB_PEACH + 1;
+    blob_model_render(sprite, front, smile, &ink);
+    bool mouth_changed = false;
+    for (int i = 0; i < PIXELS; i++) {
+        if (full[i] != neutral[i]) {
+            assert(sprite[i] == full[i]);
+        } else if (sprite[i] != full[i]) {
+            mouth_changed = true;
+        }
+    }
+    assert(mouth_changed);
+
+    for (unsigned part = BLOB_PART_BODY; part < BLOB_PART_COLOR; part++) {
+        ink.tint[part] = BLOB_MINT + 1;
+    }
+    blob_model_render(neutral, front, smile, &ink);
+    ink.choice[BLOB_PART_COLOR] = BLOB_LILAC;
+    blob_model_render(sprite, front, smile, &ink);
+    assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
+}
+
 int main(void)
 {
     const blob_face_t expressions[] = {
@@ -174,8 +221,10 @@ int main(void)
         {.expression = BLOB_LOW},
     };
     const blob_appearance_t lilac = {.choice[BLOB_PART_COLOR] = BLOB_LILAC};
-    const blob_appearance_t round = {.choice = {2, 2, 1, 2, 1, 2, BLOB_MINT}};
-    const blob_appearance_t pear = {.choice = {1, 1, 2, 1, 2, 1, BLOB_PEACH}};
+    const blob_appearance_t round = {.choice = {2, 2, 1, 2, 1, 2, BLOB_MINT},
+                                     .tint = {3, 4, 2, 4, 3, 1}};
+    const blob_appearance_t pear = {.choice = {1, 1, 2, 1, 2, 1, BLOB_PEACH},
+                                    .tint = {2, 1, 3, 1, 4, 2}};
     for (int yaw = -165; yaw <= 180; yaw += 15) {
         for (int sit = 0; sit <= BLOB_SIT_MAX; sit += 6) {
             for (int bank = -5; bank <= 5; bank += 5) {
@@ -225,6 +274,7 @@ int main(void)
     assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
     check_resting_shell();
     check_appearance();
+    check_part_tints();
     check_dew();
     check_bounces();
 

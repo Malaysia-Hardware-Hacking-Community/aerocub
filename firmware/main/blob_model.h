@@ -37,6 +37,8 @@ typedef enum {
 
 typedef struct {
     uint8_t choice[BLOB_PART_COUNT];
+    // Zero selects the default. Other values are the palette index plus one.
+    uint8_t tint[BLOB_PART_COLOR];
 } blob_appearance_t;
 
 enum { BLOB_PART_MAX_OPTIONS = BLOB_COLOR_COUNT };

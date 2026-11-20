@@ -86,6 +86,7 @@ enum {
     TOUCH_POLL_MS = 8,
     THOUGHT_MS = 2800,
     VOICE_THOUGHT_MS = 5500,
+    EDITOR_PALETTE_SIZE = BLOB_COLOR_COUNT + 1,
     COMPACT_BLOB_OFFSET = (BLOB_WIDTH - BLOB_COMPACT_WIDTH) / 2,
 };
 
@@ -161,13 +162,13 @@ static struct {
 
 static blob_appearance_t appearance;
 static struct {
-    lv_obj_t *panel, *preview;
+    lv_obj_t *panel, *preview, *style_button, *color_button;
     lv_obj_t *parts[BLOB_PART_COUNT];
-    lv_obj_t *options[BLOB_PART_MAX_OPTIONS];
+    lv_obj_t *options[EDITOR_PALETTE_SIZE];
     blob_appearance_t draft;
     blob_part_t part;
     int yaw, drag_x;
-    bool pose_pending;
+    bool pose_pending, editing_color;
 } editor;
 
 static struct {
@@ -1371,26 +1372,54 @@ static void draw_customize_preview(void)
     editor.pose_pending = false;
 }
 
+static bool customizing_part_color(void)
+{
+    return editor.part != BLOB_PART_COLOR && editor.editing_color;
+}
+
 static void show_customize_options(void)
 {
     const blob_part_options_t *part = &blob_parts[editor.part];
-    const int width = (EDITOR_WIDTH - (part->count - 1) * EDITOR_GAP) / part->count;
+    const bool base = editor.part == BLOB_PART_COLOR;
+    const bool tint = customizing_part_color();
+    const unsigned count = tint ? EDITOR_PALETTE_SIZE : part->count;
+    const unsigned selected = tint ? editor.draft.tint[editor.part] : editor.draft.choice[editor.part];
+    const int width = (EDITOR_WIDTH - (count - 1) * EDITOR_GAP) / count;
+    lv_obj_set_state(editor.style_button, LV_STATE_DISABLED, base);
+    lv_obj_set_state(editor.style_button, LV_STATE_CHECKED, !base && !tint);
+    lv_obj_set_state(editor.color_button, LV_STATE_CHECKED, base || tint);
     for (unsigned i = 0; i < BLOB_PART_COUNT; i++) {
         lv_obj_set_state(editor.parts[i], LV_STATE_CHECKED, i == editor.part);
     }
-    for (unsigned i = 0; i < BLOB_PART_MAX_OPTIONS; i++) {
+    for (unsigned i = 0; i < EDITOR_PALETTE_SIZE; i++) {
         lv_obj_t *button = editor.options[i];
-        lv_obj_set_flag(button, LV_OBJ_FLAG_HIDDEN, i >= part->count);
-        if (i >= part->count) {
+        lv_obj_set_flag(button, LV_OBJ_FLAG_HIDDEN, i >= count);
+        if (i >= count) {
             continue;
         }
         lv_obj_set_size(button, width, 46);
         lv_obj_set_pos(button, EDITOR_MARGIN + i * (width + EDITOR_GAP), 418);
-        const lv_color_t tint = lv_color_hex(editor.part == BLOB_PART_COLOR ? blob_swatches[i] : 0xA7DBE9);
-        lv_obj_set_style_bg_color(button, lv_color_mix(tint, lv_color_white(), LV_OPA_40), 0);
-        lv_obj_set_style_bg_grad_color(button, tint, 0);
-        lv_obj_set_state(button, LV_STATE_CHECKED, i == editor.draft.choice[editor.part]);
-        lv_label_set_text_static(lv_obj_get_child(button, 0), part->options[i]);
+        uint32_t swatch = 0xA7DBE9;
+        const char *name;
+        if (tint) {
+            name = "Default";
+            if (i) {
+                swatch = blob_swatches[i - 1];
+                name = blob_parts[BLOB_PART_COLOR].options[i - 1];
+            } else if (editor.part >= BLOB_PART_BODY) {
+                swatch = blob_swatches[editor.draft.choice[BLOB_PART_COLOR]];
+            }
+        } else {
+            name = part->options[i];
+            if (base) {
+                swatch = blob_swatches[i];
+            }
+        }
+        const lv_color_t shade = lv_color_hex(swatch);
+        lv_obj_set_style_bg_color(button, lv_color_mix(shade, lv_color_white(), LV_OPA_40), 0);
+        lv_obj_set_style_bg_grad_color(button, shade, 0);
+        lv_obj_set_state(button, LV_STATE_CHECKED, i == selected);
+        lv_label_set_text_static(lv_obj_get_child(button, 0), name);
     }
 }
 
@@ -1403,10 +1432,21 @@ static void choose_customize_part(lv_event_t *event)
 static void choose_customize_option(lv_event_t *event)
 {
     const unsigned option = (uintptr_t)lv_event_get_user_data(event);
-    if (option < blob_parts[editor.part].count && option != editor.draft.choice[editor.part]) {
-        editor.draft.choice[editor.part] = option;
+    const bool tint = customizing_part_color();
+    const unsigned count = tint ? EDITOR_PALETTE_SIZE : blob_parts[editor.part].count;
+    uint8_t *value = tint ? &editor.draft.tint[editor.part] : &editor.draft.choice[editor.part];
+    if (option < count && option != *value) {
+        *value = option;
         show_customize_options();
         draw_customize_preview();
+    }
+}
+
+static void choose_customize_mode(lv_event_t *event)
+{
+    if (editor.part != BLOB_PART_COLOR) {
+        editor.editing_color = (uintptr_t)lv_event_get_user_data(event) != 0;
+        show_customize_options();
     }
 }
 
@@ -1445,6 +1485,10 @@ static void close_customize(bool apply)
         ESP_LOGI(TAG, "customize: applied eyes=%u mouth=%u body=%u arms=%u hands=%u feet=%u color=%u",
                  part[BLOB_PART_EYES], part[BLOB_PART_MOUTH], part[BLOB_PART_BODY], part[BLOB_PART_ARMS],
                  part[BLOB_PART_HANDS], part[BLOB_PART_FEET], part[BLOB_PART_COLOR]);
+        const uint8_t *tint = appearance.tint;
+        ESP_LOGI(TAG, "part colors: eyes=%u mouth=%u body=%u arms=%u hands=%u feet=%u",
+                 tint[BLOB_PART_EYES], tint[BLOB_PART_MOUTH], tint[BLOB_PART_BODY], tint[BLOB_PART_ARMS],
+                 tint[BLOB_PART_HANDS], tint[BLOB_PART_FEET]);
     } else {
         ESP_LOGI(TAG, "customize: cancelled");
     }
@@ -1467,6 +1511,7 @@ static void open_customize(lv_event_t *event)
     lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     editor.draft = appearance;
     editor.part = BLOB_PART_COLOR;
+    editor.editing_color = false;
     editor.yaw = 12;
     lv_obj_t *screen = lv_obj_get_screen(lv_event_get_target_obj(event));
     lv_obj_t *panel = lv_obj_create(screen);
@@ -1490,7 +1535,7 @@ static void open_customize(lv_event_t *event)
 
     lv_obj_t *stage = lv_obj_create(panel);
     aqua_glass(stage, lv_color_hex(0xF7FFFF), lv_color_hex(0xC1E8EE), 22);
-    lv_obj_set_size(stage, EDITOR_WIDTH, 224);
+    lv_obj_set_size(stage, EDITOR_WIDTH, 180);
     lv_obj_set_pos(stage, EDITOR_MARGIN, 74);
     lv_obj_add_flag(stage, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(stage, drag_customize_preview, LV_EVENT_PRESSED, NULL);
@@ -1498,13 +1543,13 @@ static void open_customize(lv_event_t *event)
 
     lv_obj_t *shadow = make_ground_shadow(stage);
     lv_obj_set_style_image_recolor(shadow, lv_color_hex(0x22677A), 0);
-    lv_image_set_scale(shadow, 384);
-    lv_obj_set_pos(shadow, EDITOR_WIDTH / 2 - SHADOW_W / 2, 163 - SHADOW_H / 2);
+    lv_image_set_scale(shadow, 320);
+    lv_obj_set_pos(shadow, EDITOR_WIDTH / 2 - SHADOW_W / 2, 130 - SHADOW_H / 2);
     editor.preview = lv_image_create(stage);
     lv_image_set_src(editor.preview, &blob_image);
     lv_image_set_pivot(editor.preview, BLOB_WIDTH / 2, BLOB_FEET_Y);
-    lv_image_set_scale(editor.preview, 384);
-    lv_obj_set_pos(editor.preview, EDITOR_WIDTH / 2 - BLOB_WIDTH / 2, 163 - BLOB_FEET_Y);
+    lv_image_set_scale(editor.preview, 320);
+    lv_obj_set_pos(editor.preview, EDITOR_WIDTH / 2 - BLOB_WIDTH / 2, 130 - BLOB_FEET_Y);
     lv_obj_remove_flag(editor.preview, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_align(label(stage, "Drag to rotate", 0x204D5C), LV_ALIGN_BOTTOM_MID, 0, -10);
 
@@ -1519,11 +1564,20 @@ static void open_customize(lv_event_t *event)
         const int count = i < 4 ? 4 : 3;
         const int width = (EDITOR_WIDTH - (count - 1) * EDITOR_GAP) / count;
         lv_obj_t *button = editor_button(panel, blob_parts[i].name, width);
-        lv_obj_set_pos(button, EDITOR_MARGIN + (i % 4) * (width + EDITOR_GAP), i < 4 ? 309 : 358);
+        lv_obj_set_pos(button, EDITOR_MARGIN + (i % 4) * (width + EDITOR_GAP), i < 4 ? 263 : 313);
         lv_obj_add_event_cb(button, choose_customize_part, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
         editor.parts[i] = button;
     }
-    for (unsigned i = 0; i < BLOB_PART_MAX_OPTIONS; i++) {
+    const int mode_width = (EDITOR_WIDTH - EDITOR_GAP) / 2;
+    editor.style_button = editor_button(panel, "Style", mode_width);
+    lv_obj_set_pos(editor.style_button, EDITOR_MARGIN, 366);
+    lv_obj_set_style_opa(editor.style_button, LV_OPA_60, LV_STATE_DISABLED);
+    lv_obj_add_event_cb(editor.style_button, choose_customize_mode, LV_EVENT_CLICKED, NULL);
+    editor.color_button = editor_button(panel, "Color", mode_width);
+    lv_obj_set_pos(editor.color_button, EDITOR_MARGIN + mode_width + EDITOR_GAP, 366);
+    lv_obj_add_event_cb(editor.color_button, choose_customize_mode, LV_EVENT_CLICKED, (void *)1);
+
+    for (unsigned i = 0; i < EDITOR_PALETTE_SIZE; i++) {
         editor.options[i] = editor_button(panel, "", 0);
         lv_obj_add_event_cb(editor.options[i], choose_customize_option, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
     }

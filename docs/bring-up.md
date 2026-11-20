@@ -124,7 +124,7 @@ The emulator models the board revision used by the [esp32sim Mosaico reference](
 
 ### Test avatar customization
 
-In the preview, tap **Customize**, pick a category, and try its styles. Drag sideways on the preview or use the arrows to rotate. Apply your changes and switch enclosures to check that the selected look follows the pet. Open the editor again, change a part, and select **Cancel** to keep the applied look. Press **BOOT** from the editor to discard the draft and move to the next enclosure.
+In the preview, tap **Customize**, pick a part, then choose **Style** or **Color**. Try painting the body and hands different colors. Change **Base** to see how it updates body and limb parts on **Default**. Drag sideways on the preview or use the arrows to rotate. Apply your changes and switch enclosures to check that the look follows the pet. Open the editor again, change a part, and select **Cancel** to keep the applied look. Press **BOOT** from the editor to discard the draft and move to the next enclosure.
 
 From `firmware/`, run the focused touch scenario against the simulator build.
 
@@ -132,7 +132,7 @@ From `firmware/`, run the focused touch scenario against the simulator build.
 sh sim/customize.sh /path/to/roms/esp32s31_rev0_rom.elf
 ```
 
-It changes all seven parts, exercises Apply, Cancel, and BOOT, then feeds and plays with the customized pet. It writes `build/sim/customize.log` and `build/sim/customize-screen.png`.
+It changes the styles and colors of all six parts, exercises Base, Default, Apply, Cancel, and BOOT, then feeds and plays with the customized pet. It writes `build/sim/customize.log` and `build/sim/customize-screen.png`.
 
 ## Emulator latency
 

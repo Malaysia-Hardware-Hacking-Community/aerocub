@@ -5,7 +5,7 @@
 Built for the Physical AI Hackathon Malaysia 2026. Customize your pet in 3D, then watch it explore three habitats, rest, and react to your care. Ask it about its mood, needs, or habitat and it answers in a thought bubble.
 
 <p align="center">
-  <img src="docs/customize.gif" width="400" alt="The Aerocub editor changes the pet's parts and color, rotates the 3D preview, and applies the look in Meadow">
+  <img src="docs/customize.gif" width="400" alt="The Aerocub editor gives the pet a mint body, lilac arms, peach hands, and aqua feet before applying the look in Meadow">
 </p>
 
 Try it in the emulator or flash it to an ESP-Mosaico. The optional linked build lets two docked kits exchange greetings. [Board setup](docs/bring-up.md#build-and-flash) · [Docked visits](docs/bring-up.md#let-two-pets-visit)
@@ -63,17 +63,13 @@ To test your own voice, point `--mic-wav` at a 16-bit PCM WAV recording. The emu
 | **Care → Feed** | Drops a bean-shaped golden dew. The pet walks over, scoops it up with both hands, and tilts it to sip. |
 | **Care → Play** | Starts a beach-ball rally. The pet turns toward the ball and nudges it back. Tap it when it returns, or use **Care → Stop** to end the rally. |
 | **Care → Clean** | Restores cleanliness as the pet scrubs and bubbles rise. |
-| **Customize** | Opens the 3D editor for the pet’s eyes, mouth, body, arms, hands, feet, and color. |
+| **Customize** | Change the style and color of the pet’s eyes, mouth, body, arms, hands, and feet in 3D. |
 | **Enclosure tabs** | Switch between Meadow, Lagoon, and Glasshouse. |
 | **Floor or pet** | Tap the pet for a reaction, tap the floor to guide it, or double-tap the floor to dash. |
 
-<p align="center">
-  <img src="docs/preview.gif" width="400" alt="Aerocub scooping up golden dew, washing with bubbles, and returning a beach ball in the emulator">
-</p>
-
 ### Customize your pet
 
-Open **Customize**, choose a part, and try its styles on the live preview. Drag across the pet or tap the arrows to rotate it. **Apply** keeps your choices across all three enclosures for the session. **Cancel** discards the draft. [Editor test](docs/bring-up.md#test-avatar-customization)
+Open **Customize**, choose a part, then tap **Style** or **Color**. **Base** sets the color for the body and limbs using **Default**. Drag across the pet or tap the arrows to rotate it. **Apply** keeps your choices across all three enclosures for the session. **Cancel** discards the draft. [Editor test](docs/bring-up.md#test-avatar-customization)
 
 ## How the pet thinks
 
