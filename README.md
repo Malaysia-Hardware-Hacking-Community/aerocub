@@ -2,13 +2,28 @@
 
 **A Frutiger Aero virtual pet for the Espressif ESP-Mosaico.**
 
-Built for the Physical AI Hackathon Malaysia 2026. Customize your pet in 3D, then watch it explore three habitats, rest, and react to your care. Ask it about its mood, needs, or habitat and it answers in a thought bubble.
+Built for the Physical AI Hackathon Malaysia 2026. Create your pet in 3D, choose its home, and watch it explore, rest, and react to your care. Ask about its mood, needs, or habitat and it answers in a thought bubble.
 
 <p align="center">
-  <img src="docs/customize.gif" width="400" alt="The Aerocub editor gives the pet a mint body, lilac arms, peach hands, and aqua feet before applying the look in Meadow">
+  <img src="docs/splash.gif" width="400" alt="Clear bubbles rise from a sunlit Meadow pond. The largest catches a glint as the Aerocub wordmark blooms into view.">
 </p>
 
 Try it in the emulator or flash it to an ESP-Mosaico. The optional linked build lets two docked kits exchange greetings. [Board setup](docs/bring-up.md#build-and-flash) · [Docked visits](docs/bring-up.md#let-two-pets-visit)
+
+## First launch and restart
+
+Every boot plays the complete **3.2-second Frutiger Aero intro**. On first launch, choose Organic, Inorganic, or Hybrid, customize and name the pet, then choose Meadow, Lagoon, or Glasshouse as its home. **Create Pet** saves the name, appearance, and home together. After a restart, the intro leads straight back to the saved pet. [First-run test and diagram](docs/bring-up.md#test-first-run-setup)
+
+```mermaid
+flowchart TD
+    Boot["Power on or restart"] --> Intro["Play the full Aerocub intro"]
+    Intro --> Saved{"Saved pet?"}
+    Saved -->|Yes| Home["Open the saved enclosure"]
+    Saved -->|First launch| Create["Choose material and appearance"]
+    Create --> Name["Name the pet"]
+    Name --> Choose["Choose one enclosure and save"]
+    Choose --> Home
+```
 
 ## Run the emulator
 
@@ -50,7 +65,7 @@ In a second terminal at the repo root, connect the relay to the running preview.
 ~/aerocub-voice-env-313/bin/python server/voice.py --emulator 8080
 ```
 
-Once the relay says it’s ready, hold the emulated **AI button** for about two emulated seconds, then release. From the starting habitat, the pet should answer “I’m in Meadow.”
+Once the relay says it’s ready and the pet is in its home, hold the emulated **AI button** for about two emulated seconds, then release. The pet should name the enclosure you chose during setup.
 
 To test your own voice, point `--mic-wav` at a 16-bit PCM WAV recording. The emulator plays the file once, so relaunch the preview and reconnect the relay for each new test.
 
@@ -64,12 +79,11 @@ To test your own voice, point `--mic-wav` at a 16-bit PCM WAV recording. The emu
 | **Care → Play** | Starts a beach-ball rally. The pet turns toward the ball and nudges it back. Tap it when it returns, or use **Care → Stop** to end the rally. |
 | **Care → Clean** | Restores cleanliness as the pet scrubs and bubbles rise. |
 | **Customize** | Change the style and color of the pet’s eyes, mouth, body, arms, hands, and feet in 3D. |
-| **Enclosure tabs** | Switch between Meadow, Lagoon, and Glasshouse. |
 | **Floor or pet** | Tap the pet for a reaction, tap the floor to guide it, or double-tap the floor to dash. |
 
 ### Customize your pet
 
-Open **Customize**, choose a part, then tap **Style** or **Color**. **Base** sets the color for the body and limbs using **Default**. Drag across the pet or tap the arrows to rotate it. **Apply** keeps your choices across all three enclosures for the session. **Cancel** discards the draft. [Editor test](docs/bring-up.md#test-avatar-customization)
+Open **Customize**, choose a part, then tap **Style** or **Color**. **Base** sets the color for the body and limbs using **Default**. Drag across the pet or tap the arrows to rotate it. **Apply** updates the pet for the current session. **Cancel** discards the draft. [Editor preview](docs/customize.gif) · [Editor test](docs/bring-up.md#test-avatar-customization)
 
 ## How the pet thinks
 

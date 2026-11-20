@@ -122,6 +122,21 @@ jobs:
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py | tee build/sim/budgets.txt
 
+      - name: Create a pet and verify that it survives restart
+        working-directory: firmware
+        run: node sim/first_run.mjs "$AEROCUB_ROM"
+
+      - name: Check completed frames during the intro and play
+        working-directory: firmware
+        run: node sim/frame_pacing.mjs "$AEROCUB_ROM" | tee build/sim/frame-pacing.txt
+
+      - name: Check pet expressions, part geometry, and care rendering
+        working-directory: firmware
+        run: |
+          cc -std=c11 -O2 -I main sim/check_pet_model.c main/blob_model.c \
+            main/care_objects.c -lm -o build/check-pet-model
+          build/check-pet-model
+
       - name: Set up Python for the speech relay
         id: voice-python
         uses: actions/setup-python@v6
@@ -160,6 +175,11 @@ jobs:
             firmware/build/sim/latency.txt
             firmware/build/sim/smoke.log
             firmware/build/sim/budgets.txt
+            firmware/build/sim/first-run.log
+            firmware/build/sim/first-run-screen.png
+            firmware/build/sim/frame-pacing.log
+            firmware/build/sim/frame-pacing.txt
+            firmware/build/sim/first-run-walk-*.rgb565
             firmware/build/sim/screen.png
             firmware/build/sim/voice.log
             firmware/build/sim/voice-relay.log

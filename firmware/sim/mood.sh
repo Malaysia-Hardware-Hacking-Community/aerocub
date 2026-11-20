@@ -14,6 +14,7 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/mood.log
+profile=$(python3 sim/saved_profile.py "$build" Meadow)
 python3 - >"$build/mood-input.txt" <<'PY'
 def tap(time, x, y):
     print(f'{time:.3f} touch {x} {y} 1')
@@ -25,21 +26,20 @@ def burst(time, x, y, count=3):
         tap(time + 0.16 * i, x, y)
 
 
-# The first burst has extra taps. Switch habitats to keep the pet in reach for later bursts.
-burst(1.68, 220, 274, 5)
-burst(2.99, 220, 274)
-for time, tab, pet in [(3.55, 224, (261, 278)), (4.43, 103, (220, 274)),
-                       (5.31, 224, (261, 278)), (6.19, 103, (220, 274))]:
-    tap(time, tab, 409)
-    burst(time + 0.30, *pet)
+print('0 waituart0 6 aerocub: ready:')
+burst(0.12, 220, 274, 5)
+burst(1.39, 220, 274)
 
-# Let the pet finish its first walk and rest at low happiness before playing.
-for time in (14.90, 18.30, 19.80):
+# These offsets are relative to ready. The first autonomous sit is at 110,305.
+for time in (4.06, 4.90, 5.74, 6.58):
+    burst(time, 110, 276)
+
+for time in (9.20, 12.60, 14.10):
     tap(time, 91, 59)
     tap(time + 0.30, 240, 121)
 PY
 
-if ! sh sim/run.sh "$rom" --script "$build/mood-input.txt" --max-seconds 24.2 >"$log" 2>&1; then
+if ! sh sim/run.sh "$rom" --flash-at "$profile" --script "$build/mood-input.txt" --max-seconds 27.2 >"$log" 2>&1; then
     cat "$log" >&2
     exit 1
 fi

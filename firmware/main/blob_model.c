@@ -7,7 +7,7 @@
 
 enum { SIDES = 24, LATITUDES = 10, ARM_RINGS = 9, FACE_PIXELS = 768, FACE_MARK = 0x8000 };
 
-typedef enum { GEL, SHELL, CHASSIS, FACE } material_t;
+typedef enum { GEL, SHELL, CHASSIS, FACE, JOINT, VISOR, BOOT, GRIP } material_t;
 typedef enum { OPEN_MESH, SOLID_MESH, SHELL_MESH, FACE_MESH } mesh_t;
 
 typedef struct {
@@ -68,6 +68,23 @@ static const shell_ring_t pear_shell[] = {
 };
 
 static const shell_ring_t *const shells[] = {classic_shell, round_shell, pear_shell};
+static const shell_ring_t robot_shells[][SHELL_RINGS] = {
+    {
+        {4, 0, 0}, {7, 24, 19}, {14, 33, 25}, {18, 34, 26}, {20, 34, 26},
+        {24, 35, 27}, {38, 35, 27}, {41, 35, 27}, {62, 35, 27}, {78, 35, 27},
+        {83, 35, 27}, {85, 34, 26}, {91, 29, 23}, {94, 21, 16}, {95, 0, 0},
+    },
+    {
+        {4, 0, 0}, {7, 23, 20}, {14, 31, 27}, {18, 34, 29}, {20, 35, 30},
+        {24, 37, 32}, {38, 40, 33}, {41, 40, 33}, {62, 40, 33}, {78, 38, 32},
+        {83, 36, 30}, {85, 34, 28}, {91, 27, 23}, {94, 17, 15}, {95, 0, 0},
+    },
+    {
+        {4, 0, 0}, {7, 26, 22}, {14, 37, 29}, {18, 39, 31}, {20, 39, 31},
+        {24, 40, 32}, {38, 39, 31}, {41, 38, 31}, {62, 35, 28}, {78, 33, 26},
+        {83, 32, 25}, {85, 31, 24}, {91, 26, 21}, {94, 20, 15}, {95, 0, 0},
+    },
+};
 static const struct { float width, height; } eyes[] = {{1, 1}, {0.84f, 1.40f}, {1.26f, 0.78f}};
 static const struct { float width, slope; } mouths[] = {{1, 0}, {0.72f, 0}, {1.15f, 1.65f}};
 static const struct { float width, flare; } arms[] = {{4.9f, 1.7f}, {3.8f, 0.8f}, {6.4f, 2.1f}};
@@ -88,6 +105,7 @@ static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
 static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
 _Static_assert(BLOB_WIDTH * BLOB_HEIGHT <= UINT16_MAX, "Face pixel index must fit in 16 bits");
 static const uint32_t face_inks[BLOB_COLOR_COUNT + 1] = {0x07242F, 0x104B5F, 0x114E37, 0x603178, 0x773423};
+static const uint32_t face_lights[BLOB_COLOR_COUNT + 1] = {0xB9F9FF, 0x80EFFF, 0xA1FFBC, 0xEAC0FF, 0xFFD094};
 static uint32_t face_ink;
 static struct {
     uint32_t under[FACE_PIXELS];
@@ -98,17 +116,19 @@ static struct {
 static vertex_t rings[2][SIDES];
 static uint32_t *frame;
 static float yaw_cos, yaw_sin, bank_cos, bank_sin;
-static float body_height_scale;
+static float body_height_scale, sprite_scale;
 static blob_color_t color;
+static bool metal, visor_face;
 static int foot_x, foot_y;
 static float circle_x[SIDES], circle_z[SIDES];
 static float latitude_y[LATITUDES + 1], latitude_radius[LATITUDES + 1];
 static bool geometry_ready;
 
-static blob_color_t skin_color(blob_part_t part)
+static void select_skin(blob_part_t part)
 {
     const unsigned tint = rendered_appearance.tint[part];
-    return tint ? tint - 1 : rendered_appearance.choice[BLOB_PART_COLOR];
+    color = tint ? tint - 1 : rendered_appearance.choice[BLOB_PART_COLOR];
+    metal = (rendered_appearance.metal_parts & (1u << part)) != 0;
 }
 
 static vertex_t project(vec3_t point, vec3_t normal, material_t material)
@@ -132,11 +152,28 @@ static vertex_t project(vec3_t point, vec3_t normal, material_t material)
         .depth = 96.0f + z + 0.11f * lowered_y,
         .alpha = 255.0f,
     };
+    if (sprite_scale != 1.0f) {
+        result.x = BLOB_WIDTH / 2 + (result.x - BLOB_WIDTH / 2) * sprite_scale;
+        result.y = BLOB_FEET_Y + (result.y - BLOB_FEET_Y) * sprite_scale;
+    }
 
     if (material == FACE) {
         return result;
     }
-    if (material == SHELL) {
+    if (metal) {
+        if (material == JOINT || material == VISOR) {
+            const float shine = 14.0f * light + 15.0f * highlight;
+            result.red = 10.0f + shine;
+            result.green = 20.0f + shine;
+            result.blue = 30.0f + 1.3f * shine;
+            return result;
+        }
+        const float reflected = render_max(0.0f, 1.0f - 2.5f * fabsf(ny - 0.44f));
+        const float shine = 82.0f * reflected + 49.0f * highlight + 35.0f * rim + 45.0f * light;
+        result.red = 65.0f + shine;
+        result.green = 79.0f + shine;
+        result.blue = 93.0f + shine;
+    } else if (material == SHELL) {
         const float pearl = render_min(1.0f, point.y / 65.0f);
         const float glint = 98.0f * highlight + 25.0f * rim * rim * render_max(ny, 0.0f);
         result.red = 30.0f + 101.0f * pearl + 40.0f * light + glint;
@@ -245,6 +282,8 @@ static void oval_profile(vec3_t center, vec3_t radius, const vec3_t *sole, mater
 {
     for (int row = 0; row <= LATITUDES; row++) {
         const vec3_t profile = sole && row <= LATITUDES / 2 ? *sole : radius;
+        const bool seam = (material == BOOT && row < 4) || (material == GRIP && row == 6);
+        const material_t finish = seam ? JOINT : material;
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
             const vec3_t normal = {
@@ -256,7 +295,7 @@ static void oval_profile(vec3_t center, vec3_t radius, const vec3_t *sole, mater
                 center.x + profile.x * normal.x,
                 center.y + profile.y * normal.y,
                 center.z + profile.z * normal.z,
-            }, normal, material);
+            }, normal, finish);
         }
         if (row) {
             join_rings(rings[(row - 1) % 2], ring, SOLID_MESH);
@@ -279,9 +318,17 @@ static void shell(void)
         const float normalize = 1.0f / sqrtf(1.0f + slope * slope);
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
-            ring[i] = project((vec3_t){shape.width * circle_x[i], shape.y, shape.depth * circle_z[i]},
+            const float z = circle_z[i];
+            const float flat_z = metal ? render_max(-1.0f, render_min(1.0f, z / 0.91f)) : z;
+            material_t finish = SHELL;
+            if (metal && row >= 7 && row <= 10 && z >= 0.50f) {
+                finish = VISOR;
+            } else if (metal && (row == 3 || row == 4)) {
+                finish = JOINT;
+            }
+            ring[i] = project((vec3_t){shape.width * circle_x[i], shape.y, shape.depth * flat_z},
                               (vec3_t){circle_x[i] * normalize, -slope * normalize,
-                                       circle_z[i] * normalize}, SHELL);
+                                       z * normalize}, finish);
         }
         if (row) {
             join_rings(rings[(row - 1) % 2], ring, SHELL_MESH);
@@ -301,7 +348,8 @@ static vertex_t face_point(float x, float y)
     const float depth = lower.depth + (upper.depth - lower.depth) * t;
     const float width = lower.width + (upper.width - lower.width) * t;
     const float horizontal = x / width;
-    const float z = depth * sqrtf(1.0f - horizontal * horizontal);
+    const float curve = sqrtf(1.0f - horizontal * horizontal);
+    const float z = depth * (visor_face ? render_min(1.0f, curve / 0.91f) : curve);
     return project((vec3_t){x, y, z + 0.7f}, (vec3_t){0, 0, 1}, FACE);
 }
 
@@ -430,7 +478,8 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
     default:
         break;
     }
-    face_ink = face_inks[rendered_appearance.tint[BLOB_PART_EYES]];
+    const uint32_t *inks = visor_face ? face_lights : face_inks;
+    face_ink = inks[rendered_appearance.tint[BLOB_PART_EYES]];
     if (face.blink >= 7) {
         const float curve = face.expression == BLOB_SMILING || face.expression == BLOB_SLEEPY ? -1.5f : 0.9f;
         face_arc(-13.0f + look, left_y, 4.5f * eye_width, curve, 0);
@@ -444,7 +493,7 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         face_arc(-13.0f, left_y + brow, 5.3f, -1.1f, brow_tilt);
         face_arc(13.0f, right_y + brow, 5.0f, -1.1f, -brow_tilt);
     }
-    face_ink = face_inks[rendered_appearance.tint[BLOB_PART_MOUTH]];
+    face_ink = inks[rendered_appearance.tint[BLOB_PART_MOUTH]];
     if (face.mouth) {
         face_oval(0, 47.0f, (face.expression == BLOB_SLEEPY ? 6.4f : 4.5f) * mouth_width, face.mouth);
     } else if (face.expression == BLOB_SMILING) {
@@ -491,7 +540,7 @@ void blob_scoop_center(int scoop, int *x, int *y)
 
 static void arm(int side, float swing, float reach, float wave, float sway, int scoop)
 {
-    color = skin_color(BLOB_PART_ARMS);
+    select_skin(BLOB_PART_ARMS);
     const unsigned arm_style = rendered_appearance.choice[BLOB_PART_ARMS];
     float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
     float hang = 35.0f - 27.0f * reach - 46.0f * wave;
@@ -505,17 +554,20 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
         forward += (target.z + 8.0f - forward) * grip;
     }
     vec3_t center = {0};
+    const float shoulder = metal ? 6.0f : 0.0f;
     for (int row = 0; row < ARM_RINGS; row++) {
         const float t = (float)row / (ARM_RINGS - 1);
         center = (vec3_t) {
-            side * (29.0f + 7.0f * t + extension * t * t),
+            side * (29.0f + 7.0f * t + extension * t * t + shoulder * (1.0f - t * t)),
             54.0f - hang * t + lift * t * t,
             -8.0f + forward * t * t,
         };
-        const float tangent_x = 7.0f + 2.0f * extension * t;
+        const float tangent_x = 7.0f + 2.0f * (extension - shoulder) * t;
         const float tangent_y = -hang + 2.0f * lift * t;
         const float length = sqrtf(tangent_x * tangent_x + tangent_y * tangent_y);
-        const float width = arms[arm_style].width + arms[arm_style].flare * t;
+        const bool joint = metal && (row == 4 || row == 5 || row == ARM_RINGS - 1);
+        const float width = (arms[arm_style].width + arms[arm_style].flare * t) *
+                            (metal ? (joint ? 0.67f : 1.3f) : 1.0f);
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
             const vec3_t normal = {
@@ -527,7 +579,7 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
                 center.x + width * normal.x,
                 center.y + width * normal.y,
                 center.z + width * normal.z,
-            }, normal, GEL);
+            }, normal, joint ? JOINT : GEL);
         }
         if (row) {
             join_rings(rings[(row - 1) % 2], ring, OPEN_MESH);
@@ -535,15 +587,15 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
     }
     const unsigned hand_style = rendered_appearance.choice[BLOB_PART_HANDS];
     const vec3_t palm = palms[hand_style];
-    color = skin_color(BLOB_PART_HANDS);
+    select_skin(BLOB_PART_HANDS);
     // Expand the palm outward so the inner grip surface stays aligned with the dew.
-    oval((vec3_t){center.x + side * (palm.x - palms[0].x), center.y, center.z}, palm, GEL);
+    oval((vec3_t){center.x + side * (palm.x - palms[0].x), center.y, center.z}, palm, metal ? GRIP : GEL);
     oval((vec3_t){center.x - side * 5.0f, center.y + 4.0f, center.z + 3.0f},
          thumbs[hand_style], GEL);
 }
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
-                       const blob_appearance_t *appearance)
+void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+                              const blob_appearance_t *appearance, unsigned scale)
 {
     if (!geometry_ready) {
         for (int i = 0; i < SIDES; i++) {
@@ -559,6 +611,7 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
         geometry_ready = true;
     }
     frame = pixels;
+    sprite_scale = scale / (float)BLOB_SCALE_ONE;
     face_pixels.count = 0;
     for (unsigned i = 0; i < BLOB_PART_COUNT; i++) {
         const unsigned option = appearance->choice[i];
@@ -568,7 +621,10 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
         const unsigned option = appearance->tint[i];
         rendered_appearance.tint[i] = option <= BLOB_COLOR_COUNT ? option : 0;
     }
-    shell_rings = shells[rendered_appearance.choice[BLOB_PART_BODY]];
+    rendered_appearance.metal_parts = appearance->metal_parts;
+    visor_face = (appearance->metal_parts & (1u << BLOB_PART_BODY)) != 0;
+    const unsigned body_style = rendered_appearance.choice[BLOB_PART_BODY];
+    shell_rings = visor_face ? robot_shells[body_style] : shells[body_style];
     memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
     memset(depth_buffer, 0, sizeof(depth_buffer));
     yaw_cos = cosf(pose.yaw * 0.0174533f);
@@ -585,23 +641,29 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
     vec3_t foot = soles[foot_style];
     foot.z += 2.0f * sit;
     const vec3_t sole = {soles[0].x, soles[0].y, soles[0].z + 2.0f * sit};
-    color = skin_color(BLOB_PART_FEET);
+    select_skin(BLOB_PART_FEET);
     for (int i = 0; i < 2; i++) {
         foot_x = pose.feet[i].x;
         foot_y = pose.feet[i].y - pose.feet[i].lift;
         oval_profile((vec3_t){i ? stance : -stance, 8, 11.0f + 9.0f * sit},
-                     foot, foot_style ? &sole : NULL, GEL);
+                     foot, foot_style ? &sole : NULL, metal ? BOOT : GEL);
     }
     foot_x = 0;
     foot_y = 0;
     bank_cos = cosf(roll);
     bank_sin = sinf(roll);
-    body_height_scale = 1.0f - (BLOB_SIT_DROP * sit + pose.squash) / 94.0f;
-    color = skin_color(BLOB_PART_BODY);
+    body_height_scale = 1.0f - (BLOB_SIT_DROP * sit + (visor_face ? 0 : pose.squash)) / 94.0f;
+    select_skin(BLOB_PART_BODY);
     oval((vec3_t){0, 15, -3}, (vec3_t){26, 6, 21}, CHASSIS);
     arm(-1, pose.arm_swing, pose.reach / 12.0f, 0, 0, pose.scoop);
     arm(1, -pose.arm_swing, pose.reach / 12.0f, pose.wave / 12.0f, pose.wave_sway, pose.scoop);
-    color = skin_color(BLOB_PART_BODY);
+    select_skin(BLOB_PART_BODY);
     shell();
     blob_face_render(face, NULL);
+}
+
+void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+                       const blob_appearance_t *appearance)
+{
+    blob_model_render_scaled(pixels, pose, face, appearance, BLOB_SCALE_ONE);
 }

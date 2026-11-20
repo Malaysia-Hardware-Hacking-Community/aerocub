@@ -15,7 +15,8 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/smoke.log
-if ! sh sim/run.sh "$rom" --script sim/touch.txt --max-seconds 37.2 \
+profile=$(python3 sim/saved_profile.py "$build" Lagoon)
+if ! sh sim/run.sh "$rom" --flash-at "$profile" --script sim/touch.txt --max-seconds 40.5 \
     --i2s-tone 0:900:0.25 --wav "$build/audio.wav" \
     --tft-png "$build/screen.png" >"$log" 2>&1; then
     cat "$log" >&2
@@ -29,11 +30,7 @@ ball=$(sed -nE 's/^.* aerocub: play: (.*)$/\1/p' "$log" | tr -d '\r')
 if [ "$events" != 'ready: enclosure touch enabled
 touch: happy
 touch: curious' ] ||
-    [ "$places" != 'Meadow
-Lagoon
-Glasshouse
-Meadow
-Lagoon' ] ||
+    [ "$places" != 'Lagoon' ] ||
     [ "$care" != 'feed hunger=0 happiness=75 bond=0 cleanliness=100
 play hunger=0 happiness=87 bond=4 cleanliness=85
 play hunger=0 happiness=99 bond=8 cleanliness=70
@@ -53,18 +50,17 @@ ball ready 261,346' ] ||
     ! grep -Fq 'aerocub: roam: reached 295,350' "$log" ||
     ! grep -Fq 'aerocub: roam: feed ' "$log" ||
     ! awk '{ sub(/\r$/, "") }
-           /aerocub: enclosure: Lagoon$/ { lagoon = 1 }
-           /aerocub: enclosure: Glasshouse$/ { lagoon = 0 }
-           lagoon && /aerocub: roam: exploring / { destination = $NF }
-           lagoon && /aerocub: roam: reached / { reached = $NF }
-           lagoon && /aerocub: rest: sitting / && $NF == destination && $NF == reached { sat = 1 }
-           lagoon && sat && /aerocub: rest: energy / { restored = 1 }
-           lagoon && /aerocub: roam: (guided|dash|inspect) / { manual = 1 }
-           END { exit !(sat && restored && !manual) }' "$log" ||
+           /aerocub: roam: exploring / { destination = $NF }
+           /aerocub: roam: reached / { reached = $NF }
+           /aerocub: roam: (guided|dash|inspect) / { destination = "" }
+           /aerocub: rest: sitting / && $NF == destination && $NF == reached { sat = 1 }
+           sat && /aerocub: rest: energy / { restored = 1 }
+           END { exit !(sat && restored) }' "$log" ||
     ! grep -Fq 'aerocub: roam: dash 310,361' "$log" ||
-    ! awk '/\[script\] t=19\.700s/ { sustained = 1 }
-           /aerocub: attention: wave\r?$/ { if (!sustained) exit 1; waves++ }
-           END { exit waves != 1 }' "$log" ||
+    ! awk '/\[script\].*Uart\(0, "-/ { look_broken = 1 }
+           /\[script\].*Uart\(0, "\+/ && look_broken { sustained = 1 }
+           /aerocub: attention: wave\r?$/ { if (!sustained) early = 1; waves++ }
+           END { exit early || waves != 1 }' "$log" ||
     ! grep -Fq 'aerocub: attention: wave ended' "$log" ||
     ! grep -Fq 'aerocub: button: AI' "$log" ||
     ! grep -Fq 'aerocub: button: BOOT' "$log" ||

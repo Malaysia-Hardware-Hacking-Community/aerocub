@@ -1,36 +1,51 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { finished } from "node:stream/promises";
+import { panelFrameFilter } from "./panel-frames.mjs";
 
-const [rom] = process.argv.slice(2);
-if (!rom) throw new Error("Usage from firmware/: node sim/latency.mjs /path/to/esp32s31_rev0_rom.elf");
+const [rom, build = "build/sim"] = process.argv.slice(2);
+if (!rom) throw new Error("Usage from firmware/: node sim/latency.mjs ROM [build directory]");
 
-const build = "build/sim";
 const port = 8772;
 const sampleCount = 24;
 const samples = [];
+const wallSamples = [];
+const filter = panelFrameFilter();
 let phase = "press";
 const log = createWriteStream(`${build}/latency.log`);
+const profile = execFileSync("python3", ["sim/saved_profile.py", build, "Meadow"], { encoding: "utf8" }).trim();
+const elf = `${build}/aerocub.elf`;
 const emu = spawn("esp32sim-s31", [
   "--board", "mosaico", "--boot", "rom", "--rom", rom,
   "--bootloader", `${build}/bootloader/bootloader.bin`,
   "--ptable", `${build}/partition_table/partition-table.bin`,
-  "--app", `${build}/aerocub.bin`, "--elf", `${build}/aerocub.elf`,
+  "--app", `${build}/aerocub.bin`,
+  ...(build === "build/sim" || existsSync(elf) ? ["--elf", elf] : []),
+  "--flash-at", profile,
   "--web", String(port), "--web-dir", build,
   "--max-seconds", "13", "--profile-blocks", "--console", "uart0", "--no-dump",
 ], { stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
 const exited = once(emu, "close");
 emu.stdout.pipe(log, { end: false });
 emu.stderr.pipe(log, { end: false });
+let ready = false;
+let serialTail = "";
+emu.stdout.on("data", chunk => {
+  if (ready) return;
+  const serial = serialTail + chunk.toString();
+  ready = serial.includes("aerocub: ready: enclosure touch enabled");
+  serialTail = serial.slice(-80);
+});
 let socket;
 
 try {
   await Promise.race([
     new Promise((resolve, reject) => {
-      let nextTap = 2320;
+      let nextTap;
       let releasedAt = 0;
-      let frameSeen = false;
+      let releasedWall = 0;
+      let frameSeen;
       let expectedOpen = true;
       emu.stderr.setEncoding("utf8");
       let startup = "";
@@ -44,7 +59,9 @@ try {
         socket.addEventListener("close", () => {
           reject(new Error(`Emulator WebSocket closed after ${samples.length} touch samples`));
         });
-        socket.addEventListener("message", ({ data }) => {
+        socket.addEventListener("message", ({ data: packet }) => {
+          const data = filter(packet);
+          if (!data) return;
           if (data instanceof ArrayBuffer) {
             const frame = new DataView(data);
             if (phase !== "frame" || frame.byteLength < 5 + 480 * 480 * 2 || frame.getUint8(0) !== 1
@@ -54,23 +71,28 @@ try {
               const rgb565 = frame.getUint16(5 + (154 * 480 + x) * 2, true);
               return (rgb565 >> 11) < 12 && ((rgb565 >> 5) & 63) < 41 && (rgb565 & 31) >= 10;
             }).length >= 2;
-            frameSeen ||= open === expectedOpen;
+            if (open === expectedOpen && frameSeen === undefined) frameSeen = performance.now();
             return;
           }
           const event = JSON.parse(data);
-          if (event.t !== "stat") return;
+          if (event.t !== "stat" || !ready) return;
           const now = Math.round(event.time * 1000);
+          nextTap ??= now + 200;
           if (now < nextTap) return;
           if (phase === "press" || phase === "release") {
             const down = phase === "press";
             socket.send(JSON.stringify({ t: "touch", x: 91, y: 59, down: Number(down) }));
             phase = down ? "release" : "frame";
             if (down) nextTap = now + 145;
-            else releasedAt = now;
-          } else if (frameSeen) {
+            else {
+              releasedAt = now;
+              releasedWall = performance.now();
+            }
+          } else if (frameSeen !== undefined) {
             samples.push(now - releasedAt);
+            wallSamples.push(Math.round(frameSeen - releasedWall));
             expectedOpen = !expectedOpen;
-            frameSeen = false;
+            frameSeen = undefined;
             nextTap = now + 96;
             phase = "press";
             if (samples.length === sampleCount) resolve();
@@ -91,6 +113,8 @@ try {
   const p95 = samples[Math.ceil(sampleCount * 0.95) - 1];
   console.log(`Care touch release to changed frame (emulated ms) ${samples.join(", ")}`);
   console.log(`Care p95 ${p95} ms (budget 60 ms)`);
+  wallSamples.sort((a, b) => a - b);
+  console.log(`Care local WebSocket p95 ${wallSamples[Math.ceil(sampleCount * 0.95) - 1]} ms (wall clock)`);
   if (p95 > 60) throw new Error("Touch-to-display latency budget exceeded");
 } finally {
   socket?.close();

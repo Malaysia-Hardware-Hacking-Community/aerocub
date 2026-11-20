@@ -19,6 +19,8 @@ C fits the current scope with the fewest integration choices. A future component
 
 ```mermaid
 flowchart LR
+    Boot["Aerocub startup"] --> Profile["Saved name, appearance and enclosure"]
+    Profile -->|"Apply after the intro"| Pet
     Input["Touch, motion, noise, time"] --> Pet["Pet state and hourly summaries"]
     Pet --> Display["Face and haptics"]
     Pet --> Save["Local save"]
@@ -33,9 +35,9 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 
 | Order | Deliverable | Acceptance |
 | --- | --- | --- |
-| 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | A cold boot draws the 3D pet. It walks, sits on its own, and reacts to petting. The user can switch enclosures from the inset bottom tabs. A missing touch device still displays the enclosure and is reported in the serial log. |
-| 2 | Run the same source on an emulated Mosaico with scripted touch and gaze observations. | The emulator boots the ESP-IDF image, switches all three enclosures, verifies guide, dash, rest, and sustained-gaze wave behavior, and saves a screenshot. A physical flash and touchscreen check verify board bring-up. |
-| 3 | Add button-driven care, motion, and a persistent save. | Feed, Play, Clean, petting, and face-down sleep work with Wi-Fi off. Reboot restores the last valid save. Event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
+| 1 | Boot the C firmware into a 2.5D enclosure through the official BSP. | The splash leads to pet creation on first boot and to the saved home on later boots. The pet walks, sits on its own, and reacts to petting. A missing touch device is reported in the serial log. |
+| 2 | Run the same source on an emulated Mosaico with scripted touch and gaze observations. | The emulator creates a pet and reboots into its chosen home. The smoke test verifies guide, dash, rest, and sustained-gaze wave behavior and saves a screenshot. A physical flash and touchscreen check verify board bring-up. |
+| 3 | Add button-driven care, motion, and a persistent save. | Feed, Play, Clean, and petting work with Wi-Fi off. Reboot restores the pet's identity and its initial look. Automatic care checkpoints and face-down sleep are planned. Target event-to-visible-reaction p95 is at most 100 ms on the board over 30 taps. |
 | 4 | Add one live push-to-talk turn and an offline response. | Hold and release once to hear a short answer that uses current mood. Repeat after disconnecting Wi-Fi and see the offline state. |
 | 5 | Add the hourly routine and use it in personality. | A seeded routine changes a greeting or local idle mood after reboot. |
 
@@ -47,7 +49,7 @@ The aqua-styled **Care** menu works offline and shows fullness, happiness, and c
 - **Play** starts a 3D beach-ball rally. Each shot takes a slightly different path, bounces, and rolls to a stop. The pet chases the ball and nudges it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
 - **Clean** restores cleanliness. The pet scrubs as bubbles rise off its body. Cleanliness falls by one each minute.
 
-The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
+The emulator smoke test exercises each button and checks the resulting state. Care values live for the current session. Saving them across reboots is part of the persistence milestone.
 
 Three rapid face taps cost 8 happiness once per burst. Stopping a rally costs 4. Turning down play costs 3 once per stretch of low energy. Hunger at 65 or higher and cleanliness at 45 or lower each cost 1 happiness per minute. A feed or bath that resolves one of those needs restores 4 happiness. At 30 happiness or below, the pet looks subdued and a rest restores up to 18 energy. A rest normally restores up to 24.
 
@@ -57,7 +59,8 @@ Run `sh firmware/sim/mood.sh "$rom"` from the repository root to check tap burst
 
 - The pet starts with hunger 20, energy 76, happiness 75, bond 0, and cleanliness 100. Values stay between 0 and 100. Hunger and cleanliness change by elapsed minutes. Happiness also changes when those needs go unmet or the owner interacts with the pet.
 - Greetings, listening, and active care have their own expressions. Otherwise, brief reactions take priority over sleepiness, unmet needs, and sustained low happiness. Sleepiness starts when the pet rests or has 24 energy or less.
-- Use the BSP’s NAND storage component with two save files. Alternate writes and close the new file before advancing the saved generation. Include a schema version, generation, payload length, and checksum. On boot, select the newest valid supported record or start with defaults. Checkpoint dirty state once per minute and before orderly sleep; a sudden power loss can drop the latest interval. Time decay resumes from boot unless a reliable wall clock is available.
+- First-run setup writes the initial pet profile once to a dedicated flash partition shared by all firmware profiles. It validates the format, checksum, name, enclosure, and appearance before opening the saved home.
+- For planned care checkpoints, use the BSP’s NAND storage component with two save files. Alternate writes and close the new file before advancing the saved generation. Include a schema version, generation, payload length, and checksum. On boot, select the newest valid supported record or start with defaults. Checkpoint dirty state once per minute and before orderly sleep. A sudden power loss can drop the latest interval. Time decay resumes from boot unless a reliable wall clock is available.
 - Test rate calculations with a fake clock, clamping, care cooldown, mood priority, unsupported schema, and recovery with the newest save truncated. Test a power cut during a write on the board.
 
 ### Senses and physical feedback
@@ -93,20 +96,42 @@ cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
 
 ### Avatar customization
 
-**Customize** opens a full-screen, touch-driven editor on the board and in the emulator. Eyes, mouth, body, arms, hands, and feet each have three styles and a separate palette with Aqua, Mint, Lilac, Peach, and Default. Body and limb parts on Default follow Base. Default eyes and mouth use the original dark ink, and explicit colors use darker shades of the selected hue to keep expressions readable. Drag the preview or use the arrows to turn the mesh through 360°. Apply keeps the new look across enclosures. Cancel discards the draft. BOOT discards the draft and switches enclosures. Appearance is saved for the running session.
+**Customize** opens a full-screen, touch-driven editor on the board and in the emulator. Eyes, mouth, body, arms, hands, and feet each have three styles and a separate palette with Aqua, Mint, Lilac, Peach, and Default. Body and limb parts on Default follow Base. Default eyes and mouth use the original dark ink, and explicit colors use darker shades of the selected hue to keep expressions readable. Drag the preview or use the arrows to turn the mesh through 360°. Apply changes the look for the current session. Cancel and BOOT discard the draft and return to the saved home.
 
-The editor and enclosure share a part catalog, an appearance record, and the same geometric renderer. Body profiles also shape the surface used for eyes, brows, and mouth. Limb variants use the same joints, sole profile, and inner grip alignment. The editor reuses the sprite buffer and updates the preview as you turn it or choose a new style. Its widgets are allocated on entry and released on exit. Needs, movement, and care continue while the editor is open. Appearance across reboots is part of the persistence milestone. [Try the editor](bring-up.md#test-avatar-customization)
+The editor and enclosure share a part catalog, an appearance record, and the same geometric renderer. Body profiles also shape the surface used for eyes, brows, and mouth. Limb variants use the same joints, sole profile, and inner grip alignment. The editor reuses the sprite buffer and updates the preview as you turn it or choose a new style. Its widgets are allocated on entry and released on exit. Needs, movement, and care continue while the in-world editor is open. [Try the editor](bring-up.md#test-avatar-customization)
 
-### Queued next · First-run pet creation
+### First-run pet creation
 
-Show a brief Frutiger Aero splash screen with the **Aerocub** logo or wordmark on startup. Advance automatically to **Create Pet** on first launch, or open the saved pet's enclosure when setup is complete. Keep the design and enclosure choice as a draft until the user finishes setup.
+Every boot plays the **3.2-second Aerocub intro**. Sunlit Meadow opens the sequence. Transparent bubbles rise from the pond on staggered paths, the glass wordmark appears, and a glint sweeps the largest bubble as it bends the background behind it. The settled wordmark stays on screen before the handoff. First launch opens **Create Pet**. A valid saved profile goes directly to its enclosure.
 
-1. Choose **Organic**, **Inorganic**, or **Hybrid**. Organic parts have soft surfaces. Inorganic parts have metal or cybernetic finishes. Hybrid lets the user mix the two materials across parts of the same pet.
-2. Reuse the rotatable 3D preview and the existing eye, mouth, body, arm, hand, and foot styles and individual colors. Preview each material on the pet as the user edits it.
-3. After finishing the appearance, name the pet.
-4. Choose one enclosure from Meadow, Lagoon, or Glasshouse. **Create Pet** saves the name, finished appearance, and enclosure together, then opens that enclosure.
+```mermaid
+sequenceDiagram
+    participant B as Board
+    participant S as Profile storage
+    participant D as Display
+    B->>S: Load and validate the pet profile
+    B->>D: Show the sunlit Meadow
+    B->>D: Rise and drift
+    B->>D: Reveal Aerocub, refract the scene and sweep the glint
+    B->>D: Hold the final scene through 3.2 seconds
+    alt Valid saved profile
+        B->>D: Show the named pet in its saved home
+    else First launch
+        B->>D: Open Create Pet
+        D->>B: Confirm the name, appearance and enclosure
+        B->>S: Write and verify the profile
+        B->>D: Open the chosen home
+    end
+```
 
-After creation, the pet lives in its chosen enclosure. A transparent name tag follows above the pet as it walks. Keep the name readable against each enclosure and give thought bubbles room when both are visible. The touchscreen and BOOT button follow the single-enclosure rule, and rebooting restores the named pet in the same place. Test both paths from the splash screen, all three material types, hybrid part combinations, name tag tracking, and restoring the named pet on both the board and in the emulator.
+The intro reuses Meadow's decoded image and stores the native-size bubble sprites in the pet's raster during startup. Only the moving areas redraw. The renderer computes the settled bubble's lens effect once using the Meadow pixels behind it. The splash widgets release the shared raster when setup or the enclosure takes over.
+
+1. Choose **Organic** for the gel pet, **Inorganic** for a robot with a steel casing, animated visor, articulated arms, and dark boot soles, or **Hybrid** to mix organic and robotic parts.
+2. Rotate the 3D preview and choose styles and colors for each part. On a hybrid, select **Finish** under Body, Arms, Hands, or Feet to choose each part's surface.
+3. Enter a name with the touchscreen keyboard. Names can contain up to 16 letters, digits, and spaces.
+4. Preview Meadow, Lagoon, and Glasshouse. **Create Pet** saves the name, initial appearance, and selected home together, then opens that home.
+
+A translucent name tag follows the pet while it walks. Thought bubbles appear above the tag when both are visible. Reboot returns the pet to its chosen home with its original appearance. [Try first-run setup and restart](bring-up.md#test-first-run-setup)
 
 ### Docked visits
 

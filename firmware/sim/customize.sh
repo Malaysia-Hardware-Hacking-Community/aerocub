@@ -14,16 +14,24 @@ esac
 cd "$(dirname "$0")/.."
 build=build/sim
 log=$build/customize.log
+profile=$(python3 sim/saved_profile.py "$build" Meadow)
 python3 - >"$build/customize-input.txt" <<'PY'
+print('0 waituart0 6 aerocub: ready:')
+
+
+def command(time, action):
+    print(f'{time - 1.88:.3f} {action}')
+
+
 def tap(time, x, y):
-    print(f'{time:.3f} touch {x} {y} 1')
-    print(f'{time + 0.11:.3f} touch {x} {y} 0')
+    command(time, f'touch {x} {y} 1')
+    command(time + 0.11, f'touch {x} {y} 0')
 
 
-tap(1.85, 389, 59)
-tap(2.10, 295, 442)  # Lilac
+tap(2.04, 389, 59)
+tap(2.23, 295, 442)  # Lilac
 for time, category, option in [
-    (2.35, (75, 286), 240), (2.75, (185, 286), 385), (3.15, (295, 286), 240),
+    (2.42, (75, 286), 240), (2.75, (185, 286), 385), (3.15, (295, 286), 240),
     (3.55, (405, 286), 385), (3.95, (93, 336), 240), (4.35, (240, 336), 385),
 ]:
     tap(time, *category)
@@ -40,9 +48,9 @@ for time, category, color in [
 
 tap(7.15, 420, 157)
 for i in range(10):
-    print(f'{7.4 + i * 0.035:.3f} touch {220 + i * 12} 157 1')
-print('7.78 touch 328 157 0')
-print('7.95 uart0 ?')
+    command(7.4 + i * 0.035, f'touch {220 + i * 12} 157 1')
+command(7.78, 'touch 328 157 0')
+command(7.95, 'uart0 ?')
 tap(8.25, 410, 40)
 
 tap(8.60, 389, 59)
@@ -50,14 +58,14 @@ tap(8.85, 405, 442)
 tap(9.15, 70, 40)
 tap(9.45, 389, 59)
 tap(9.70, 75, 442)
-print('10.00 press boot 180')
+command(10.00, 'press boot 180')
 tap(10.60, 389, 59)
 tap(10.87, 405, 442)  # Peach Base, preserving the other overrides.
 tap(11.12, 240, 336)
 tap(11.33, 350, 389)
 tap(11.55, 64, 442)  # Default Feet.
 tap(11.80, 410, 40)
-print('12.15 uart0 ?')
+command(12.15, 'uart0 ?')
 
 tap(12.40, 91, 59)
 tap(12.65, 117, 121)
@@ -67,7 +75,7 @@ tap(17.10, 91, 59)
 tap(17.35, 240, 121)
 PY
 
-if ! sh sim/run.sh "$rom" --script "$build/customize-input.txt" --max-seconds 21.3 \
+if ! sh sim/run.sh "$rom" --flash-at "$profile" --script "$build/customize-input.txt" --max-seconds 24.3 \
     --tft-png "$build/customize-screen.png" >"$log" 2>&1; then
     tail -n 70 "$log" >&2
     exit 1
@@ -90,8 +98,8 @@ if colors != [expected_tints + '1', expected_tints + '0']:
     raise SystemExit(f'Unexpected part colors {colors}. See {sys.argv[1]}.')
 if re.findall(r'aerocub: color: (.*)', log) != ['Lilac', 'Peach']:
     raise SystemExit('Only applied base colors should update the pet.')
-if re.findall(r'aerocub: enclosure: (.*)', log) != ['Meadow', 'Lagoon']:
-    raise SystemExit('BOOT should discard the draft and switch to Lagoon.')
+if re.findall(r'aerocub: enclosure: (.*)', log) != ['Meadow'] or 'aerocub: button: BOOT' not in log:
+    raise SystemExit('BOOT should discard the draft and keep the pet in Meadow.')
 if not re.search(r'care: feed hunger=0 ', log) or not re.search(r'care: play hunger=0 ', log):
     raise SystemExit('The customized pet did not complete Feed and Play.')
 if re.search(r'Draw bitmap failed|Guru Meditation Error|stack overflow|CORRUPT HEAP|roam: guided', log, re.I):
