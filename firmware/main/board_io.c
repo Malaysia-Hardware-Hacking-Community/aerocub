@@ -22,11 +22,11 @@
 enum {
     AUDIO_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 4,
     AUDIO_SAMPLES = AUDIO_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
-    VOICE_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 50,
+    VOICE_SAMPLE_RATE = 16000,
+    VOICE_FRAMES = VOICE_SAMPLE_RATE / 50,
     VOICE_CAPTURE_SAMPLES = VOICE_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
-    VOICE_PACKET_BYTES = 3 + VOICE_FRAMES / 3 * 4,
+    VOICE_PACKET_BYTES = 3 + VOICE_FRAMES * 4,
     VOICE_MAX_PACKETS = 200,
-    VOICE_INPUTS_PER_SAMPLE = 6,
     VOICE_LEASE_MS = 4000,
     VOICE_REPLY_MS = 5000,
 };
@@ -107,7 +107,7 @@ static bool voice_write(const char *data, size_t length)
 static esp_codec_dev_handle_t open_voice_mic(void)
 {
     esp_codec_dev_sample_info_t format = {
-        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .sample_rate = VOICE_SAMPLE_RATE,
         .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
         .channel = BSP_AUDIO_DEFAULT_CHANNELS,
     };
@@ -117,8 +117,7 @@ static esp_codec_dev_handle_t open_voice_mic(void)
 
 static inline int16_t voice_sample(const int16_t *frame)
 {
-    // Average three stereo input frames per mono sample at 16 kHz.
-    return (frame[0] + frame[1] + frame[2] + frame[3] + frame[4] + frame[5]) / VOICE_INPUTS_PER_SAMPLE;
+    return (frame[0] + frame[1]) / BSP_AUDIO_DEFAULT_CHANNELS;
 }
 
 static bool capture_voice(int16_t *clip, char *packet)
@@ -145,7 +144,7 @@ static bool capture_voice(int16_t *clip, char *packet)
             break;
         }
         char *dst = packet + 2;
-        for (unsigned frame = 0; frame < VOICE_CAPTURE_SAMPLES; frame += VOICE_INPUTS_PER_SAMPLE) {
+        for (unsigned frame = 0; frame < VOICE_CAPTURE_SAMPLES; frame += BSP_AUDIO_DEFAULT_CHANNELS) {
             const uint16_t sample = voice_sample(clip + frame);
             *dst++ = hex[(sample >> 4) & 15];
             *dst++ = hex[sample & 15];
@@ -177,8 +176,8 @@ static char capture_local_voice(int16_t *clip, int samples)
     }
     speech_reset();
     atomic_fetch_or(&presses, BOARD_VOICE_LISTENING);
-    const int bytes = samples * VOICE_INPUTS_PER_SAMPLE * sizeof(*clip);
-    const int frames = VOICE_FRAMES / 3 * VOICE_MAX_PACKETS / samples;
+    const int bytes = samples * BSP_AUDIO_DEFAULT_CHANNELS * sizeof(*clip);
+    const int frames = VOICE_FRAMES * VOICE_MAX_PACKETS / samples;
     char intent = 0;
     for (int i = 0; i < frames && (!i || atomic_load(&ai_held)); i++) {
         if (esp_codec_dev_read(mic, clip, bytes) != ESP_CODEC_DEV_OK) {
@@ -187,7 +186,7 @@ static char capture_local_voice(int16_t *clip, int samples)
         }
         if (!intent) {
             for (int s = 0; s < samples; s++) {
-                clip[s] = voice_sample(clip + s * VOICE_INPUTS_PER_SAMPLE);
+                clip[s] = voice_sample(clip + s * BSP_AUDIO_DEFAULT_CHANNELS);
             }
             intent = speech_detect(clip);
         }
@@ -263,7 +262,7 @@ static void audio_worker(void *context)
 {
     (void)context;
 #if AEROCUB_LOCAL_VOICE
-    const int local_samples = speech_init(AUDIO_SAMPLES / VOICE_INPUTS_PER_SAMPLE);
+    const int local_samples = speech_init(VOICE_SAMPLE_RATE / 4);
 #endif
 
     for (;;) {
@@ -273,7 +272,7 @@ static void audio_worker(void *context)
         int samples = use_relay ? VOICE_CAPTURE_SAMPLES : AUDIO_SAMPLES;
 #if AEROCUB_LOCAL_VOICE
         if (!use_relay && local_samples) {
-            samples = local_samples * VOICE_INPUTS_PER_SAMPLE;
+            samples = local_samples * BSP_AUDIO_DEFAULT_CHANNELS;
         }
 #endif
         const size_t bytes = samples * sizeof(int16_t);
