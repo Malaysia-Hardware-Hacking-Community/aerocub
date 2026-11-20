@@ -122,10 +122,20 @@ jobs:
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py | tee build/sim/budgets.txt
 
+      - name: Set up Python for the speech relay
+        id: voice-python
+        uses: actions/setup-python@v6
+        with:
+          # PocketSphinx 5.1.1 publishes Python 3.13 wheels.
+          python-version: '3.13'
+          update-environment: false
+
       - name: Verify speech reaches the pet's thought bubble
         working-directory: firmware
+        env:
+          AEROCUB_VOICE_PYTHON: ${{ steps.voice-python.outputs.python-path }}
         run: |
-          python3 -m pip install --only-binary=:all: --no-deps -r ../server/voice-requirements.txt
+          "$AEROCUB_VOICE_PYTHON" -m pip install --only-binary=:all: --no-deps -r ../server/voice-requirements.txt
           sh sim/voice.sh "$AEROCUB_ROM"
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py --voice | tee build/sim/voice-budgets.txt

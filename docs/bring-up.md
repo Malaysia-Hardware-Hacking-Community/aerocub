@@ -59,7 +59,7 @@ A computer connected by USB can recognize English speech with PocketSphinx and r
 Install the relay’s Python environment from the repository root. Close the serial monitor, then start the relay with the same USB device used to flash the board. [Relay installation](../README.md#install-the-voice-relay)
 
 ```sh
-~/aerocub-voice-env/bin/python server/voice.py --serial PORT
+~/aerocub-voice-env-313/bin/python server/voice.py --serial PORT
 ```
 
 If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
@@ -149,4 +149,9 @@ sh sim/smoke.sh "$rom"
 python sim/check_budgets.py
 ```
 
-With the relay dependencies installed in the same Python environment, run `sh sim/voice.sh "$rom"` and `python sim/check_budgets.py --voice` to include the voice check.
+Install the relay in a Python 3.13 environment, then run the voice check from `firmware/` with the ESP-IDF environment still active. [Relay setup](../README.md#install-the-voice-relay)
+
+```sh
+AEROCUB_VOICE_PYTHON="$HOME/aerocub-voice-env-313/bin/python" sh sim/voice.sh "$rom"
+python sim/check_budgets.py --voice
+```

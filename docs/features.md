@@ -43,8 +43,8 @@ The first firmware uses the BSP’s LVGL task. When more inputs land, give one t
 
 The aqua-styled **Care** menu works offline and shows fullness, happiness, and cleanliness. A new pet has 80 fullness. Food raises fullness, and each minute lowers it as the pet gets hungry.
 
-- **Feed** drops a bean-shaped golden dew. The pet walks over, scoops it up with both hands, and drinks it. Fullness rises by up to 25 points, with a maximum of 100.
-- **Play** starts a 3D beach-ball rally. The pet chases the ball and nudges it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
+- **Feed** drops a jelly-like golden dew that squashes, bounces, and jiggles as it settles. The pet scoops it up with both hands and drinks it. Fullness rises by up to 25 points, with a maximum of 100.
+- **Play** starts a 3D beach-ball rally. Each shot takes a slightly different path, bounces, and rolls to a stop. The pet chases the ball and nudges it back. Tap the ball when it returns to send it out again. Each return adds 12 happiness and 4 bond, spends dash energy, and lowers cleanliness by 15. Choose **Stop** in the Care menu to end the rally.
 - **Clean** restores cleanliness. The pet scrubs as bubbles rise off its body. Cleanliness falls by one each minute.
 
 The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
@@ -74,11 +74,12 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 
 - Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
 - The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
-- The pet blinks and glances during quiet moments. It smiles or tilts its head when petted, widens its eyes during play and voice input, and yawns as it settles into a sit. Its upper body shifts over planted feet. It lifts the dew to sip and raises its arm before waving. Expression-only updates reuse the rendered body.
+- The pet blinks and glances during quiet moments. It smiles or tilts its head when petted. Three rapid face taps make it scowl and tense briefly. Hunger or the end of a rally can make it droop, and low cleanliness makes it wrinkle its face and recoil. It tucks its arms and scans when a voice turn fails or it needs a break from play. The beach-ball rally brings a wide grin and quick bobs. Ask about its mood and it answers in its thought bubble.
+- The pet yawns as it settles into a sit, lifts the dew to sip, and raises its arm before waving. Its upper body shifts over planted feet. Expression-only updates reuse the rendered body.
 - The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
-Run the renderer check from the repository root to verify face refreshes, sprite bounds, occlusion, foot contact, and the dew grip.
+Run the renderer check from the repository root to verify face refreshes, sprite bounds, occlusion, foot contact, the dew grip, and prop rebounds.
 
 ```sh
 cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \

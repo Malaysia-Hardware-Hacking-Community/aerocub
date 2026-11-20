@@ -2,6 +2,65 @@
 #include "render_math.h"
 
 #include <math.h>
+#include <stdlib.h>
+
+static int bounce_arc(int elapsed, int flight, int peak)
+{
+    if (elapsed <= 0 || elapsed >= flight) {
+        return 0;
+    }
+    const int span = flight * flight;
+    return (4 * peak * elapsed * (flight - elapsed) + span / 2) / span;
+}
+
+static int impact(int elapsed, int width, int peak)
+{
+    const int remaining = width - abs(elapsed);
+    return remaining > 0 ? peak * remaining / width : 0;
+}
+
+care_bounce_t beach_ball_motion(int elapsed, int duration, int peak)
+{
+    // Constant gravity with half the flight time left after each bounce.
+    const int first = duration / 2;
+    const int second = duration / 4;
+    const int third = duration / 8;
+    const int last_peak = peak / 16 > 2 ? peak / 16 : 2;
+    return (care_bounce_t){
+        .lift = bounce_arc(elapsed, first, peak) +
+                bounce_arc(elapsed - first, second, peak / 4) +
+                bounce_arc(elapsed - first - second, third, last_peak),
+        .squash = impact(elapsed - first, 32, 16) +
+                  impact(elapsed - first - second, 28, 8) +
+                  impact(elapsed - first - second - third, 24, 4),
+    };
+}
+
+int dew_jiggle(int elapsed, int amplitude)
+{
+    enum { JIGGLE_MS = 400 };
+    if (elapsed <= 0 || elapsed >= JIGGLE_MS) {
+        return 0;
+    }
+    const float decay = (JIGGLE_MS - elapsed) / (float)JIGGLE_MS;
+    return (int)(amplitude * decay * decay * sinf(elapsed * 0.042f));
+}
+
+care_bounce_t dew_drop_motion(int elapsed)
+{
+    enum { FALL = 185, REBOUND = 225, SECOND_IMPACT = 385, SECOND_REBOUND = 405 };
+    if (elapsed < FALL) {
+        return (care_bounce_t){
+            .lift = 38 * (FALL * FALL - elapsed * elapsed) / (FALL * FALL),
+            .squash = -13 * elapsed / FALL,
+        };
+    }
+    return (care_bounce_t){
+        .lift = bounce_arc(elapsed - REBOUND, SECOND_IMPACT - REBOUND, 9) +
+                bounce_arc(elapsed - SECOND_REBOUND, 90, 3),
+        .squash = dew_jiggle(elapsed - FALL, 36) + dew_jiggle(elapsed - SECOND_IMPACT, 20),
+    };
+}
 
 static uint32_t shade(uint32_t color, float nx, float ny, float nz, float seam, float coverage)
 {
@@ -66,8 +125,10 @@ void dew_render(uint32_t *pixels)
                 continue;
             }
             const float nz = sqrtf(depth);
-            const uint32_t green = 161.0f + 42.0f * ny + 24.0f * (1.0f - nz);
-            const uint32_t blue = 26.0f + 19.0f * ny + 17.0f * (1.0f - nz);
+            const float rim = 1.0f - nz;
+            const float transmitted = rim * render_max(0.0f, -ny) * (0.7f + 0.3f * nx);
+            const uint32_t green = 167.0f + 39.0f * ny + 21.0f * rim + 57.0f * transmitted;
+            const uint32_t blue = 33.0f + 19.0f * ny + 22.0f * rim + 30.0f * transmitted;
             *pixels = shade(0xFF0000 | (green << 8) | blue, nx, ny, nz, 1.0f, depth * 5.0f);
         }
     }

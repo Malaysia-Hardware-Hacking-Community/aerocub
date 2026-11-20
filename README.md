@@ -35,11 +35,11 @@ The simulator feeds a WAV recording into the pet’s microphone. **Enable audio*
 
 ### Install the voice relay
 
-From the repo root, install the relay into a Python 3.12 environment once.
+From the repo root, install the relay into a Python 3.13 environment once. PocketSphinx publishes prebuilt wheels for this version.
 
 ```sh
-python3.12 -m venv ~/aerocub-voice-env
-~/aerocub-voice-env/bin/python -m pip install --no-deps -r server/voice-requirements.txt
+python3.13 -m venv ~/aerocub-voice-env-313
+~/aerocub-voice-env-313/bin/python -m pip install --only-binary=:all: --no-deps -r server/voice-requirements.txt
 ```
 
 ### Try a voice turn
@@ -47,7 +47,7 @@ python3.12 -m venv ~/aerocub-voice-env
 In a second terminal at the repo root, connect the relay to the running preview.
 
 ```sh
-~/aerocub-voice-env/bin/python server/voice.py --emulator 8080
+~/aerocub-voice-env-313/bin/python server/voice.py --emulator 8080
 ```
 
 Once the relay says it’s ready, hold the emulated **AI button** for about two emulated seconds, then release. From the starting habitat, the pet should answer “I’m in Meadow.”

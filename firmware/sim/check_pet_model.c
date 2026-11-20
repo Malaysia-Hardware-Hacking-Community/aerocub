@@ -29,6 +29,42 @@ static void check_dew(void)
     assert(bottom + 1 == DEW_HEIGHT / 2 + DEW_FLOOR_OFFSET);
 }
 
+static void check_bounces(void)
+{
+    assert(dew_drop_motion(0).lift > 30);
+    assert(dew_drop_motion(185).lift == 0);
+    assert(dew_drop_motion(218).squash > 20);
+    assert(dew_drop_motion(305).lift > dew_drop_motion(450).lift);
+    assert(dew_drop_motion(450).lift > 0);
+    assert(dew_drop_motion(385).lift == 0);
+    assert(dew_drop_motion(800).lift == 0 && dew_drop_motion(800).squash == 0);
+    assert(dew_jiggle(33, 31) > 0 && dew_jiggle(100, 31) < 0 && dew_jiggle(400, 31) == 0);
+
+    for (int duration = 240; duration <= 570; duration += 3) {
+        for (int peak = 21; peak <= 36; peak++) {
+            assert(beach_ball_motion(0, duration, peak).lift == 0);
+            assert(beach_ball_motion(duration / 4, duration, peak).lift >= peak - 1);
+            const int contact = duration / 2;
+            assert(beach_ball_motion(contact, duration, peak).lift == 0);
+            assert(beach_ball_motion(contact, duration, peak).squash > 0);
+            const int rebound = beach_ball_motion(contact + duration / 8, duration, peak).lift;
+            assert(rebound > 0 && rebound <= peak / 4);
+            const int final_contact = contact + duration / 4;
+            assert(beach_ball_motion(final_contact, duration, peak).lift == 0);
+            for (int offset = 0; duration >= 450 && offset < 33; offset++) {
+                int last_hop = 0;
+                for (int t = final_contact + offset; t < final_contact + duration / 8; t += 33) {
+                    const int lift = beach_ball_motion(t, duration, peak).lift;
+                    if (lift > last_hop) last_hop = lift;
+                }
+                assert(last_hop > 0 && last_hop < rebound);
+            }
+            const care_bounce_t stopped = beach_ball_motion(duration, duration, peak);
+            assert(stopped.lift == 0 && stopped.squash == 0);
+        }
+    }
+}
+
 static void check_face(blob_pose_t pose, blob_face_t face)
 {
     const blob_face_t blink = {.blink = 8, .look = -3};
@@ -69,6 +105,11 @@ int main(void)
         {.expression = BLOB_CURIOUS, .look = 3},
         {.expression = BLOB_ALERT, .look = -3},
         {.expression = BLOB_SLEEPY, .mouth = 6},
+        {.expression = BLOB_SAD},
+        {.expression = BLOB_ANGRY},
+        {.expression = BLOB_DISGUSTED, .look = -2},
+        {.expression = BLOB_ANXIOUS, .look = 3},
+        {.expression = BLOB_EXCITED},
     };
     for (int yaw = -165; yaw <= 180; yaw += 15) {
         for (int sit = 0; sit <= BLOB_SIT_MAX; sit += 6) {
@@ -88,6 +129,9 @@ int main(void)
                 pose.wave_sway = 0;
                 pose.scoop = BLOB_SCOOP_STEPS * 2;
                 check_face(pose, expressions[1]);
+                pose.scoop = 0;
+                pose.squash = -4;
+                check_face(pose, (blob_face_t){.expression = BLOB_EXCITED});
             }
         }
     }
@@ -113,7 +157,8 @@ int main(void)
     assert(x == 0 && high < low - 20);
     assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
     check_dew();
+    check_bounces();
 
-    puts("Face refresh, sprite bounds, occlusion, foot contact, and dew grip checks passed.");
+    puts("Face refresh, sprite bounds, foot contact, dew grip, and prop bounce checks passed.");
     return 0;
 }

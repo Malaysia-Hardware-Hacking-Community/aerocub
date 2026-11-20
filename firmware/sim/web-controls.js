@@ -1,3 +1,11 @@
+import { panelFrameFilter } from "./panel-frames.mjs";
+
+const connectPreview = connect;
+connect = () => {
+  window.aerocubFrameFilter = panelFrameFilter();
+  connectPreview();
+};
+
 (() => {
   const display = document.getElementById("lcd");
   display.style.setProperty("border-radius", "29px", "important");
@@ -30,3 +38,5 @@
     }
   };
 })();
+
+connect();
