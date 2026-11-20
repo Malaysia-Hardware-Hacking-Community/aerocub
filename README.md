@@ -63,9 +63,17 @@ To test your own voice, point `--mic-wav` at a 16-bit PCM WAV recording. The emu
 | **Care → Feed** | Drops a bean-shaped golden dew. The pet walks over, scoops it up with both hands, and tilts it to sip. |
 | **Care → Play** | Starts a beach-ball rally. The pet turns toward the ball and nudges it back. Tap it when it returns, or use **Care → Stop** to end the rally. |
 | **Care → Clean** | Restores cleanliness as the pet scrubs and bubbles rise. |
-| **Color** | Changes the pet to Aqua, Mint, Lilac, or Peach for the session. |
+| **Customize** | Opens the 3D editor for the pet’s eyes, mouth, body, arms, hands, feet, and color. |
 | **Enclosure tabs** | Switch between Meadow, Lagoon, and Glasshouse. |
 | **Floor or pet** | Tap the pet for a reaction, tap the floor to guide it, or double-tap the floor to dash. |
+
+### Customize your pet
+
+Open **Customize**, choose a part, and try its styles on the live preview. Drag across the pet or tap the arrows to rotate it. **Apply** keeps your choices across all three enclosures for the session. **Cancel** discards the draft. [Editor test](docs/bring-up.md#test-avatar-customization)
+
+<p align="center">
+  <img src="docs/customize.gif" width="400" alt="The Aerocub editor changes the pet's parts and color, rotates the 3D preview, and applies the look in Meadow">
+</p>
 
 ## How the pet thinks
 

@@ -25,6 +25,32 @@ typedef enum {
 } blob_color_t;
 
 typedef enum {
+    BLOB_PART_EYES,
+    BLOB_PART_MOUTH,
+    BLOB_PART_BODY,
+    BLOB_PART_ARMS,
+    BLOB_PART_HANDS,
+    BLOB_PART_FEET,
+    BLOB_PART_COLOR,
+    BLOB_PART_COUNT,
+} blob_part_t;
+
+typedef struct {
+    uint8_t choice[BLOB_PART_COUNT];
+} blob_appearance_t;
+
+enum { BLOB_PART_MAX_OPTIONS = BLOB_COLOR_COUNT };
+
+typedef struct {
+    const char *name;
+    unsigned count;
+    const char *options[BLOB_PART_MAX_OPTIONS];
+} blob_part_options_t;
+
+extern const blob_part_options_t blob_parts[BLOB_PART_COUNT];
+extern const uint32_t blob_swatches[BLOB_COLOR_COUNT];
+
+typedef enum {
     BLOB_NEUTRAL,
     BLOB_SMILING,
     BLOB_CURIOUS,
@@ -35,6 +61,7 @@ typedef enum {
     BLOB_DISGUSTED,
     BLOB_ANXIOUS,
     BLOB_EXCITED,
+    BLOB_LOW,
 } blob_expression_t;
 
 typedef struct {
@@ -49,11 +76,11 @@ typedef struct {
 typedef struct {
     int yaw, bank, arm_swing, reach;
     int sit, squash, wave, wave_sway, scoop;
-    blob_color_t color;
     blob_step_t feet[2];
 } blob_pose_t;
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face);
+void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+                       const blob_appearance_t *appearance);
 // Update the latest body buffer and optionally report the sprite pixels to refresh.
 void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds);
 // Project the held prop from the latest body's feet pivot.

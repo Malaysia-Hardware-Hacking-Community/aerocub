@@ -103,7 +103,7 @@ idf.py --preview -B build/sim -D SDKCONFIG=build/sim/sdkconfig \
 sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf
 ```
 
-The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, all three care actions, roaming, pet color changes, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
+The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, all three care actions, roaming, applying a color through Customize, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
 
 For manual interaction, open [esp32sim in a browser](https://mikroverk.github.io/esp32sim/), configure an ESP-Mosaico machine, and select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and click the pet or the meadow.
 
@@ -121,6 +121,18 @@ The README gives the steps for testing a thought-bubble reply with a recording. 
 The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of direct gaze. Send samples every 200 ms to model sustained eye contact. A `-` sample or loss of fresh samples ends the wave. Live camera testing requires the add-on and a calibrated gaze estimator that calls `aerocub_report_direct_gaze()`. [Attention input](../firmware/main/attention.h)
 
 The emulator models the board revision used by the [esp32sim Mosaico reference](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo). Check the physical board for its revision, boot behavior, and touch alignment before taking the firmware to the demo.
+
+### Test avatar customization
+
+In the preview, tap **Customize**, pick a category, and try its styles. Drag sideways on the preview or use the arrows to rotate. Apply your changes and switch enclosures to check that the selected look follows the pet. Open the editor again, change a part, and select **Cancel** to keep the applied look. Press **BOOT** from the editor to discard the draft and move to the next enclosure.
+
+From `firmware/`, run the focused touch scenario against the simulator build.
+
+```sh
+sh sim/customize.sh /path/to/roms/esp32s31_rev0_rom.elf
+```
+
+It changes all seven parts, exercises Apply, Cancel, and BOOT, then feeds and plays with the customized pet. It writes `build/sim/customize.log` and `build/sim/customize-screen.png`.
 
 ## Emulator latency
 

@@ -23,7 +23,19 @@ typedef struct {
     float y, width, depth;
 } shell_ring_t;
 
-static const shell_ring_t shell_rings[] = {
+const blob_part_options_t blob_parts[BLOB_PART_COUNT] = {
+    [BLOB_PART_EYES] = {"Eyes", 3, {"Dots", "Tall", "Wide"}},
+    [BLOB_PART_MOUTH] = {"Mouth", 3, {"Classic", "Soft", "Smirk"}},
+    [BLOB_PART_BODY] = {"Body", 3, {"Classic", "Round", "Pear"}},
+    [BLOB_PART_ARMS] = {"Arms", 3, {"Classic", "Slim", "Plush"}},
+    [BLOB_PART_HANDS] = {"Hands", 3, {"Classic", "Mitts", "Round"}},
+    [BLOB_PART_FEET] = {"Feet", 3, {"Stubs", "Paws", "Flippers"}},
+    [BLOB_PART_COLOR] = {"Color", BLOB_COLOR_COUNT, {"Aqua", "Mint", "Lilac", "Peach"}},
+};
+
+const uint32_t blob_swatches[BLOB_COLOR_COUNT] = {0x88E3F0, 0xA5EBC4, 0xDAC2F1, 0xFFC6AA};
+
+static const shell_ring_t classic_shell[] = {
     {  4,  0,  0},
     {  5, 15, 13},
     {  8, 22, 18},
@@ -41,7 +53,30 @@ static const shell_ring_t shell_rings[] = {
     { 94,  0,  0},
 };
 
-enum { SHELL_RINGS = sizeof(shell_rings) / sizeof(shell_rings[0]) };
+enum { SHELL_RINGS = sizeof(classic_shell) / sizeof(classic_shell[0]) };
+
+static const shell_ring_t round_shell[] = {
+    { 4,  0,  0}, { 5, 15, 14}, { 8, 20, 18}, {13, 25, 22}, {19, 30, 26},
+    {27, 35, 30}, {36, 39, 33}, {47, 41, 34}, {58, 41, 34}, {67, 38, 32},
+    {75, 34, 29}, {82, 29, 24}, {88, 22, 19}, {92, 13, 12}, {94,  0,  0},
+};
+
+static const shell_ring_t pear_shell[] = {
+    { 4,  0,  0}, { 5, 18, 16}, { 8, 26, 22}, {13, 33, 26}, {19, 39, 30},
+    {27, 40, 31}, {36, 39, 31}, {47, 36, 29}, {58, 32, 27}, {67, 28, 24},
+    {75, 25, 22}, {82, 22, 19}, {88, 16, 14}, {92, 10,  8}, {94,  0,  0},
+};
+
+static const shell_ring_t *const shells[] = {classic_shell, round_shell, pear_shell};
+static const struct { float width, height; } eyes[] = {{1, 1}, {0.84f, 1.40f}, {1.26f, 0.78f}};
+static const struct { float width, slope; } mouths[] = {{1, 0}, {0.72f, 0}, {1.15f, 1.65f}};
+static const struct { float width, flare; } arms[] = {{4.9f, 1.7f}, {3.8f, 0.8f}, {6.4f, 2.1f}};
+static const vec3_t palms[] = {{7.5f, 9, 7}, {9, 11, 7}, {8.7f, 7.4f, 7}};
+static const vec3_t thumbs[] = {{4, 4.5f, 5}, {4, 5.4f, 5}, {4, 3.4f, 5}};
+static const vec3_t soles[] = {{12, 5.5f, 15}, {15, 5.5f, 16}, {10.8f, 5.5f, 19}};
+
+static const shell_ring_t *shell_rings;
+static blob_appearance_t rendered_appearance;
 
 static const vec3_t color_shifts[BLOB_COLOR_COUNT] = {
     [BLOB_MINT] = {0.17f, 0.29f, -0.42f},
@@ -147,7 +182,9 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
         const int row_start = y * BLOB_WIDTH;
         for (int x = left; x <= right; x++, v += dv, w += dw) {
             const float u = 1.0f - v - w;
-            if (u < 0.0f || v < 0.0f || w < 0.0f) {
+            // Roundoff near a shared edge can otherwise leave a crack between triangles.
+            const float edge_epsilon = -0.00001f;
+            if (u < edge_epsilon || v < edge_epsilon || w < edge_epsilon) {
                 continue;
             }
             const int i = row_start + x;
@@ -196,9 +233,10 @@ static void join_rings(const vertex_t first[SIDES], const vertex_t second[SIDES]
     }
 }
 
-static void oval(vec3_t center, vec3_t radius, material_t material)
+static void oval_profile(vec3_t center, vec3_t radius, const vec3_t *sole, material_t material)
 {
     for (int row = 0; row <= LATITUDES; row++) {
+        const vec3_t profile = sole && row <= LATITUDES / 2 ? *sole : radius;
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
             const vec3_t normal = {
@@ -207,15 +245,20 @@ static void oval(vec3_t center, vec3_t radius, material_t material)
                 circle_z[i] * latitude_radius[row],
             };
             ring[i] = project((vec3_t) {
-                center.x + radius.x * normal.x,
-                center.y + radius.y * normal.y,
-                center.z + radius.z * normal.z,
+                center.x + profile.x * normal.x,
+                center.y + profile.y * normal.y,
+                center.z + profile.z * normal.z,
             }, normal, material);
         }
         if (row) {
             join_rings(rings[(row - 1) % 2], ring, SOLID_MESH);
         }
     }
+}
+
+static void oval(vec3_t center, vec3_t radius, material_t material)
+{
+    oval_profile(center, radius, NULL, material);
 }
 
 static void shell(void)
@@ -306,6 +349,11 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         frame[face_pixels.index[slot]] = face_pixels.under[slot];
     }
     const float look = face.look;
+    const unsigned eye_style = rendered_appearance.choice[BLOB_PART_EYES];
+    const unsigned mouth_style = rendered_appearance.choice[BLOB_PART_MOUTH];
+    const float eye_width = eyes[eye_style].width;
+    const float mouth_width = mouths[mouth_style].width;
+    const float mouth_slope = mouths[mouth_style].slope;
     float left_height = 6.4f, right_height = 5.7f;
     float left_y = 68.0f, right_y = 66.0f;
     float brow = 0, brow_tilt = 0;
@@ -336,6 +384,14 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         brow = 9.0f;
         brow_tilt = 2.4f;
         break;
+    case BLOB_LOW:
+        left_height = 2.8f;
+        right_height = 2.6f;
+        left_y -= 4.0f;
+        right_y -= 4.0f;
+        brow = 7.5f;
+        brow_tilt = 0.8f;
+        break;
     case BLOB_ANGRY:
         left_height = 3.8f;
         right_height = 3.8f;
@@ -365,34 +421,40 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         break;
     }
     if (face.blink >= 7) {
-        const float curve = face.expression == BLOB_SMILING ? -1.5f : 0.9f;
-        face_arc(-13.0f + look, left_y, 4.5f, curve, 0);
-        face_arc(13.0f + look, right_y, 4.2f, curve, 0);
+        const float curve = face.expression == BLOB_SMILING || face.expression == BLOB_SLEEPY ? -1.5f : 0.9f;
+        face_arc(-13.0f + look, left_y, 4.5f * eye_width, curve, 0);
+        face_arc(13.0f + look, right_y, 4.2f * eye_width, curve, 0);
     } else {
-        const float openness = (8 - face.blink) / 8.0f;
-        face_oval(-13.0f + look, left_y, 5.0f, left_height * openness);
-        face_oval(13.0f + look, right_y, 4.6f, right_height * openness);
+        const float openness = (8 - face.blink) / 8.0f * eyes[eye_style].height;
+        face_oval(-13.0f + look, left_y, 5.0f * eye_width, left_height * openness);
+        face_oval(13.0f + look, right_y, 4.6f * eye_width, right_height * openness);
     }
     if (brow) {
         face_arc(-13.0f, left_y + brow, 5.3f, -1.1f, brow_tilt);
         face_arc(13.0f, right_y + brow, 5.0f, -1.1f, -brow_tilt);
     }
     if (face.mouth) {
-        face_oval(0, 47.0f, face.expression == BLOB_SLEEPY ? 6.4f : 4.5f, face.mouth);
+        face_oval(0, 47.0f, (face.expression == BLOB_SLEEPY ? 6.4f : 4.5f) * mouth_width, face.mouth);
     } else if (face.expression == BLOB_SMILING) {
-        face_arc(0, 46.0f, 8.0f, 3.6f, 0);
+        face_arc(0, 46.0f, 8.0f * mouth_width, 3.6f, mouth_slope);
+    } else if (face.expression == BLOB_SLEEPY) {
+        face_arc(0, 46.0f, 5.6f * mouth_width, 1.4f, mouth_slope);
+    } else if (face.expression == BLOB_LOW) {
+        face_arc(0, 46.0f, 5.3f * mouth_width, -0.8f, mouth_slope);
     } else if (face.expression == BLOB_EXCITED) {
-        face_arc(0, 45.0f, 9.0f, 4.2f, 0);
-        face_oval(0, 46.5f, 6.0f, 3.5f);
+        face_arc(0, 45.0f, 9.0f * mouth_width, 4.2f, mouth_slope);
+        face_oval(0, 46.5f, 6.0f * mouth_width, 3.5f);
     } else if (face.expression == BLOB_SAD || face.expression == BLOB_ANGRY) {
         const bool angry = face.expression == BLOB_ANGRY;
-        face_arc(0, 48.0f, angry ? 8.3f : 6.7f, angry ? -1.7f : -4.4f, 0);
+        face_arc(0, 48.0f, (angry ? 8.3f : 6.7f) * mouth_width, angry ? -1.7f : -4.4f, mouth_slope);
     } else if (face.expression == BLOB_DISGUSTED) {
-        face_arc(1.0f, 47.0f, 6.8f, -1.4f, 2.2f);
+        face_arc(1.0f, 47.0f, 6.8f * mouth_width, -1.4f, 2.2f + mouth_slope);
     } else if (face.expression == BLOB_ANXIOUS) {
-        face_arc(0, 47.5f, 4.7f, -2.7f, 0);
+        face_arc(0, 47.5f, 4.7f * mouth_width, -2.7f, mouth_slope);
     } else if (face.expression == BLOB_CURIOUS || face.expression == BLOB_ALERT) {
-        face_oval(look * 0.5f, 47.5f, 2.8f, 2.0f);
+        face_oval(look * 0.5f, 47.5f, 2.8f * mouth_width, 2.0f);
+    } else if (mouth_style) {
+        face_arc(0, 46.0f, 5.6f * mouth_width, 1.4f, mouth_slope);
     }
     if (bounds) {
         extend_face_bounds(bounds);
@@ -417,6 +479,7 @@ void blob_scoop_center(int scoop, int *x, int *y)
 
 static void arm(int side, float swing, float reach, float wave, float sway, int scoop)
 {
+    const unsigned arm_style = rendered_appearance.choice[BLOB_PART_ARMS];
     float extension = -1.0f + 28.0f * reach + 14.0f * wave + sway;
     float hang = 35.0f - 27.0f * reach - 46.0f * wave;
     float forward = 29.0f + 12.0f * reach + 1.2f * swing;
@@ -439,7 +502,7 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
         const float tangent_x = 7.0f + 2.0f * extension * t;
         const float tangent_y = -hang + 2.0f * lift * t;
         const float length = sqrtf(tangent_x * tangent_x + tangent_y * tangent_y);
-        const float width = 4.9f + 1.7f * t;
+        const float width = arms[arm_style].width + arms[arm_style].flare * t;
         vertex_t *ring = rings[row % 2];
         for (int i = 0; i < SIDES; i++) {
             const vec3_t normal = {
@@ -457,12 +520,16 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
             join_rings(rings[(row - 1) % 2], ring, OPEN_MESH);
         }
     }
-    oval(center, (vec3_t){7.5f, 9, 7}, GEL);
+    const unsigned hand_style = rendered_appearance.choice[BLOB_PART_HANDS];
+    const vec3_t palm = palms[hand_style];
+    // Expand the palm outward so the inner grip surface stays aligned with the dew.
+    oval((vec3_t){center.x + side * (palm.x - palms[0].x), center.y, center.z}, palm, GEL);
     oval((vec3_t){center.x - side * 5.0f, center.y + 4.0f, center.z + 3.0f},
-         (vec3_t){4, 4.5f, 5}, GEL);
+         thumbs[hand_style], GEL);
 }
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face)
+void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+                       const blob_appearance_t *appearance)
 {
     if (!geometry_ready) {
         for (int i = 0; i < SIDES; i++) {
@@ -479,7 +546,12 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face)
     }
     frame = pixels;
     face_pixels.count = 0;
-    color = (unsigned)pose.color < BLOB_COLOR_COUNT ? pose.color : BLOB_AQUA;
+    for (unsigned i = 0; i < BLOB_PART_COUNT; i++) {
+        const unsigned option = appearance->choice[i];
+        rendered_appearance.choice[i] = option < blob_parts[i].count ? option : 0;
+    }
+    color = rendered_appearance.choice[BLOB_PART_COLOR];
+    shell_rings = shells[rendered_appearance.choice[BLOB_PART_BODY]];
     memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
     memset(depth_buffer, 0, sizeof(depth_buffer));
     yaw_cos = cosf(pose.yaw * 0.0174533f);
@@ -492,11 +564,15 @@ void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face)
     bank_cos = 1.0f;
     bank_sin = 0.0f;
     body_height_scale = 1.0f;
+    const unsigned foot_style = rendered_appearance.choice[BLOB_PART_FEET];
+    vec3_t foot = soles[foot_style];
+    foot.z += 2.0f * sit;
+    const vec3_t sole = {soles[0].x, soles[0].y, soles[0].z + 2.0f * sit};
     for (int i = 0; i < 2; i++) {
         foot_x = pose.feet[i].x;
         foot_y = pose.feet[i].y - pose.feet[i].lift;
-        oval((vec3_t){i ? stance : -stance, 8, 11.0f + 9.0f * sit},
-             (vec3_t){12, 5.5f, 15.0f + 2.0f * sit}, GEL);
+        oval_profile((vec3_t){i ? stance : -stance, 8, 11.0f + 9.0f * sit},
+                     foot, foot_style ? &sole : NULL, GEL);
     }
     foot_x = 0;
     foot_y = 0;
