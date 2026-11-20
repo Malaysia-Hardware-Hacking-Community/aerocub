@@ -21,6 +21,7 @@
 #include "lvgl.h"
 #include "pet_profile.h"
 #include "render_math.h"
+#include "sprite_format.h"
 #if AEROCUB_PET_LINK
 #include "pet_link.h"
 #endif
@@ -98,7 +99,6 @@ enum {
     THOUGHT_MS = 2800,
     VOICE_THOUGHT_MS = 5500,
     EDITOR_PALETTE_SIZE = BLOB_COLOR_COUNT + 1,
-    COMPACT_BLOB_OFFSET = (BLOB_WIDTH - BLOB_COMPACT_WIDTH) / 2,
 };
 
 typedef enum {
@@ -115,32 +115,30 @@ typedef enum {
     BALL_READY,
 } ball_phase_t;
 
-// LVGL requires a full final stride after the cropped image's starting offset.
-static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t blob_pixels[BLOB_WIDTH * BLOB_HEIGHT + COMPACT_BLOB_OFFSET];
+static _Alignas(LV_DRAW_BUF_ALIGN) uint16_t blob_pixels[SPRITE_WORDS(BLOB_WIDTH * BLOB_HEIGHT)];
 _Static_assert(SPLASH_ORB * SPLASH_ORB + SPLASH_LARGE * SPLASH_LARGE +
                2 * SPLASH_MEDIUM * SPLASH_MEDIUM + SPLASH_SMALL * SPLASH_SMALL <= BLOB_WIDTH * BLOB_HEIGHT,
                "Splash reuses the pet raster");
-static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t ball_pixels[BEACH_BALL_SIZE * BEACH_BALL_SIZE];
-static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t dew_pixels[DEW_WIDTH * DEW_HEIGHT];
+static _Alignas(LV_DRAW_BUF_ALIGN) uint16_t ball_pixels[SPRITE_WORDS(BEACH_BALL_SIZE * BEACH_BALL_SIZE)];
+static _Alignas(LV_DRAW_BUF_ALIGN) uint16_t dew_pixels[SPRITE_WORDS(DEW_WIDTH * DEW_HEIGHT)];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint8_t shadow_pixels[SHADOW_W * SHADOW_H];
 
 static const lv_image_dsc_t blob_image = {
     .header = {
-        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-        .w = BLOB_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_WIDTH * 4,
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+        .w = BLOB_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_WIDTH * 2,
     },
-    .data_size = BLOB_WIDTH * BLOB_HEIGHT * sizeof(*blob_pixels),
+    .data_size = sizeof(blob_pixels),
     .data = (const uint8_t *)blob_pixels,
 };
 
-// Keep the same raster stride while skipping transparent columns around the normal pose.
 static const lv_image_dsc_t compact_blob_image = {
     .header = {
-        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-        .w = BLOB_COMPACT_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_WIDTH * 4,
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+        .w = BLOB_COMPACT_WIDTH, .h = BLOB_HEIGHT, .stride = BLOB_COMPACT_WIDTH * 2,
     },
-    .data_size = sizeof(blob_pixels) - COMPACT_BLOB_OFFSET * sizeof(*blob_pixels),
-    .data = (const uint8_t *)(blob_pixels + COMPACT_BLOB_OFFSET),
+    .data_size = BLOB_COMPACT_WIDTH * BLOB_HEIGHT * 3,
+    .data = (const uint8_t *)blob_pixels,
 };
 
 static const lv_image_dsc_t shadow_image = {
@@ -154,16 +152,16 @@ static const lv_image_dsc_t shadow_image = {
 
 static const lv_image_dsc_t ball_image = {
     .header = {
-        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-        .w = BEACH_BALL_SIZE, .h = BEACH_BALL_SIZE, .stride = BEACH_BALL_SIZE * 4,
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+        .w = BEACH_BALL_SIZE, .h = BEACH_BALL_SIZE, .stride = BEACH_BALL_SIZE * 2,
     },
     .data_size = sizeof(ball_pixels), .data = (const uint8_t *)ball_pixels,
 };
 
 static const lv_image_dsc_t dew_image = {
     .header = {
-        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-        .w = DEW_WIDTH, .h = DEW_HEIGHT, .stride = DEW_WIDTH * 4,
+        .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+        .w = DEW_WIDTH, .h = DEW_HEIGHT, .stride = DEW_WIDTH * 2,
     },
     .data_size = sizeof(dew_pixels), .data = (const uint8_t *)dew_pixels,
 };
@@ -401,18 +399,24 @@ static void draw_pet(blob_pose_t pose, blob_face_t face)
     const int zoom = LV_MAX(scale, LV_SCALE_NONE);
     const int raster_scale = LV_MIN(scale, LV_SCALE_NONE);
     const lv_image_dsc_t *sprite = pose.reach || pose.wave ? &blob_image : &compact_blob_image;
-    if (lv_image_get_src(pet.image) != sprite) {
+    const bool sprite_changed = lv_image_get_src(pet.image) != sprite;
+    const int half_width = sprite->header.w / 2;
+    if (sprite_changed) {
         lv_image_set_src(pet.image, sprite);
-        lv_image_set_pivot(pet.image, sprite->header.w / 2, BLOB_FEET_Y);
+        lv_image_set_pivot(pet.image, half_width, BLOB_FEET_Y);
     }
     lv_image_set_scale(pet.shadow, scale);
     lv_obj_set_pos(pet.shadow, pet.position.x - SHADOW_W / 2 + 2,
                    pet.position.y - SHADOW_H / 2);
-    lv_obj_set_pos(pet.image, pet.position.x - sprite->header.w / 2, pet.position.y - BLOB_FEET_Y);
+    lv_obj_set_pos(pet.image, pet.position.x - half_width, pet.position.y - BLOB_FEET_Y);
     lv_image_set_scale(pet.image, zoom);
-    if (!pet.pose_drawn || raster_scale != LV_MIN(pet.scale, LV_SCALE_NONE) ||
+    if (!pet.pose_drawn || sprite_changed || raster_scale != LV_MIN(pet.scale, LV_SCALE_NONE) ||
+        (zoom > LV_SCALE_NONE && pet.scale <= LV_SCALE_NONE) ||
         memcmp(&pet.pose, &pose, sizeof(pose)) != 0) {
-        blob_model_render_scaled(blob_pixels, pose, face, &appearance, raster_scale);
+        blob_model_render_scaled(blob_pixels, sprite->header.w, pose, face, &appearance, raster_scale);
+        if (zoom > LV_SCALE_NONE) {
+            sprite_pad_edges(blob_pixels, sprite->header.w, BLOB_HEIGHT);
+        }
         lv_obj_invalidate(pet.image);
         pet.pose_drawn = true;
         pet.pose = pose;
@@ -423,9 +427,9 @@ static void draw_pet(blob_pose_t pose, blob_face_t face)
         if (bounds.x2 >= 0) {
             const int pad = zoom == LV_SCALE_NONE ? 0 : 2;
             const lv_area_t update = {
-                .x1 = pet.position.x + (bounds.x1 - BLOB_WIDTH / 2) * zoom / LV_SCALE_NONE - pad,
+                .x1 = pet.position.x + (bounds.x1 - half_width) * zoom / LV_SCALE_NONE - pad,
                 .y1 = pet.position.y + (bounds.y1 - BLOB_FEET_Y) * zoom / LV_SCALE_NONE - pad,
-                .x2 = pet.position.x + (bounds.x2 - BLOB_WIDTH / 2) * zoom / LV_SCALE_NONE + pad,
+                .x2 = pet.position.x + (bounds.x2 - half_width) * zoom / LV_SCALE_NONE + pad,
                 .y2 = pet.position.y + (bounds.y2 - BLOB_FEET_Y) * zoom / LV_SCALE_NONE + pad,
             };
             lv_obj_invalidate_area(pet.image, &update);
@@ -1156,8 +1160,9 @@ static void wander(lv_timer_t *timer)
     const int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
     pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
     const blob_face_t face = expression_at(expression, now, direct_gaze);
-    const bool rally = care.action == CARE_PLAY && play.phase != BALL_READY;
-    const uint32_t period = rally ? PLAY_MOTION_MS :
+    const bool ball_rolling = care.action == CARE_PLAY &&
+                              (play.phase == BALL_OUTBOUND || play.phase == BALL_RETURNING);
+    const uint32_t period = ball_rolling ? PLAY_MOTION_MS :
                             pet.travel_ms && !pose.sit ? WALK_MOTION_MS : MOTION_MS;
     if (period != motion_period) {
         motion_period = period;
@@ -1237,10 +1242,12 @@ static void habitat_tapped(lv_event_t *event)
         return;
     }
     const int zoom = LV_MAX(pet.scale, LV_SCALE_NONE);
-    const int x = (point.x - pet.position.x) * LV_SCALE_NONE / zoom + BLOB_WIDTH / 2;
+    const lv_image_dsc_t *sprite = lv_image_get_src(pet.image);
+    const int width = sprite->header.w;
+    const int x = (point.x - pet.position.x) * LV_SCALE_NONE / zoom + width / 2;
     const int y = (point.y - pet.position.y) * LV_SCALE_NONE / zoom + BLOB_FEET_Y;
-    if (x >= 0 && x < BLOB_WIDTH && y >= 0 && y < BLOB_HEIGHT &&
-        (blob_pixels[y * BLOB_WIDTH + x] >> 24) != 0) {
+    if (x >= 0 && x < width && y >= 0 && y < BLOB_HEIGHT &&
+        sprite_alpha(blob_pixels, width * BLOB_HEIGHT)[y * width + x] != 0) {
         pet.tapped = false;
         pet_tapped();
         lv_timer_ready(motion_timer);
@@ -1380,6 +1387,7 @@ static void draw_customize_preview(void)
 {
     const blob_pose_t pose = {.yaw = editor.yaw};
     blob_model_render(blob_pixels, pose, (blob_face_t){.expression = BLOB_SMILING}, &editor.draft);
+    sprite_pad_edges(blob_pixels, BLOB_WIDTH, BLOB_HEIGHT);
     lv_obj_invalidate(editor.preview);
     editor.pose_pending = false;
 }
@@ -1948,15 +1956,17 @@ static void create_pet(lv_event_t *event)
     }
 }
 
-static void render_splash_bubble(uint32_t *pixels, int size, const uint16_t *backdrop)
+static void render_splash_bubble(uint16_t *pixels, int size, const uint16_t *backdrop)
 {
+    uint8_t *mask = sprite_alpha(pixels, size * size);
     const float step = 2.0f / size;
     for (int y = 0; y < size; y++) {
         const float v = (y + 0.5f) * step - 1;
         for (int x = 0; x < size; x++) {
             const float u = (x + 0.5f) * step - 1;
             const float radius = u * u + v * v;
-            uint32_t pixel = 0;
+            uint16_t pixel = 0;
+            uint8_t opacity = 0;
             if (radius < 1.0f) {
                 const float sphere = sqrtf(1.0f - radius);
                 const float light = render_max(0, 0.66f * sphere - 0.42f * u - 0.5f * v);
@@ -1988,9 +1998,11 @@ static void render_splash_bubble(uint32_t *pixels, int size, const uint16_t *bac
                     alpha = 255.0f;
                 }
                 alpha *= render_min(1.0f, 34.0f * (1.0f - radius));
-                pixel = ((uint32_t)alpha << 24) | ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+                opacity = alpha;
+                pixel = sprite_rgb565(red, green, blue);
             }
             *pixels++ = pixel;
+            *mask++ = opacity;
         }
     }
 }
@@ -2006,19 +2018,19 @@ static void make_splash(lv_obj_t *screen)
     }
 
     // Native sizes keep the animation off the pixel transform path.
-    uint32_t *pixels = blob_pixels;
+    uint16_t *pixels = blob_pixels;
     for (unsigned i = 0; i < sizeof(splash_bubbles) / sizeof(splash_bubbles[0]); i++) {
         const int size = splash_bubbles[i].size;
         render_splash_bubble(pixels, size, NULL);
         lv_image_dsc_t *image = &setup.bubble_images[i];
         *image = (lv_image_dsc_t){
             .header = {
-                .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-                .w = size, .h = size, .stride = size * 4,
+                .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+                .w = size, .h = size, .stride = size * 2,
             },
-            .data_size = size * size * sizeof(*pixels), .data = (const uint8_t *)pixels,
+            .data_size = size * size * 3, .data = (const uint8_t *)pixels,
         };
-        pixels += size * size;
+        pixels += SPRITE_WORDS(size * size);
         lv_obj_t *bubble = lv_image_create(screen);
         setup.bubbles[i] = bubble;
         lv_image_set_src(bubble, image);
@@ -2092,7 +2104,7 @@ static void animate_splash(int age)
         const lv_image_dsc_t *hero = &setup.bubble_images[SPLASH_HERO];
         const uint16_t *background = (const uint16_t *)setup.splash_backdrop->data;
         background += splash_bubbles[SPLASH_HERO].sky_y * ENCLOSURE_PIXELS + splash_bubbles[SPLASH_HERO].sky_x;
-        render_splash_bubble((uint32_t *)hero->data, SPLASH_ORB, background);
+        render_splash_bubble((uint16_t *)hero->data, SPLASH_ORB, background);
         lv_obj_invalidate(setup.bubbles[SPLASH_HERO]);
         setup.splash_refracted = true;
     }

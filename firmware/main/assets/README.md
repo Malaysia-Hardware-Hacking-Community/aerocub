@@ -1,6 +1,6 @@
 # Enclosure art
 
-ImageGen produced the three scene plates. They ship as 480 × 480 baseline JPEGs. Firmware decodes each scene into RGB565 in PSRAM on first selection. The floor bounds are in [enclosure.c](../enclosure.c). The pet is drawn from geometry in [blob_model.c](../blob_model.c).
+ImageGen produced the three scene plates. They ship as metadata-free 480 × 480 baseline JPEGs with 4:2:0 chroma sampling, encoded at ImageMagick quality 82. Firmware decodes each scene into RGB565 in PSRAM on first selection. The floor bounds are in [enclosure.c](../enclosure.c). The pet is drawn from geometry in [blob_model.c](../blob_model.c).
 
 The avatar uses the continuous capsule silhouette, surface eyes, and folding limbs from the Ron design references. Its Frutiger Aero finish uses an aqua shell with a frosted face and clearer lower edge. [Locksmith Animation film art](https://locksmithanimation.com/ronsgonewrong) · [Aurélien Predal’s character studies](https://www.aurelien-predal.com/ron-gone-wrong)
 

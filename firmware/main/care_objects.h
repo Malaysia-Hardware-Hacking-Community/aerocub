@@ -12,5 +12,5 @@ typedef struct {
 care_bounce_t beach_ball_motion(int elapsed, int duration, int peak);
 care_bounce_t dew_drop_motion(int elapsed);
 int dew_jiggle(int elapsed, int amplitude);
-void beach_ball_render(uint32_t *pixels, int angle);
-void dew_render(uint32_t *pixels);
+void beach_ball_render(uint16_t *pixels, int angle);
+void dew_render(uint16_t *pixels);

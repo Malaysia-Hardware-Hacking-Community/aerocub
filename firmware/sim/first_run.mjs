@@ -146,9 +146,8 @@ try {
   for (const frames of splashFrames) {
     assert.equal(frames.length, splashPhases.length, "complete frames from opening to settled logo on both boots");
     const [opening, rise, reveal, glint, settled] = frames;
-    assert.equal(pixel(opening, 320, 40), 0x051f, "Meadow sky");
-    assert.equal(pixel(opening, 50, 100), 0x8d80, "Meadow foliage");
-    assert.equal(pixel(opening, 70, 420), 0x1675, "Meadow pond");
+    assert.deepEqual([pixel(opening, 320, 40), pixel(opening, 50, 100), pixel(opening, 70, 420)],
+                     [0x0cde, 0x7da2, 0x1655], "Meadow sky, foliage, and pond");
     assert.ok(changedPixels(opening, rise, 42, 272, 230, 178) > 900, "bubbles rise from the pond");
     assert.ok(changedPixels(rise, settled, 170, 120, 140, 146) > 1500, "the hero bubble settles higher in the scene");
     assert.ok(changedPixels(opening, reveal, 117, 278, 246, 64) > 3500, "the glass wordmark appears during the intro");
