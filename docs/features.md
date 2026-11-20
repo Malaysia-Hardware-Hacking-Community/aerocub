@@ -49,10 +49,14 @@ The aqua-styled **Care** menu works offline and shows fullness, happiness, and c
 
 The emulator smoke test exercises each button and checks the resulting state. Care values carry across enclosures during a session. Saving them across reboots is part of the persistence milestone.
 
+Three rapid face taps cost 8 happiness once per burst. Stopping a rally costs 4. Turning down play costs 3 once per stretch of low energy. Hunger at 65 or higher and cleanliness at 45 or lower each cost 1 happiness per minute. A feed or bath that resolves one of those needs restores 4 happiness. At 30 happiness or below, the pet looks subdued and a rest restores up to 18 energy. A rest normally restores up to 24.
+
+Run `sh firmware/sim/mood.sh "$rom"` from the repository root to check tap bursts, low-happiness rest, stopping play, and recovery in the emulator. Pass the same ROM ELF path used for the smoke test.
+
 ### Pet core and persistence
 
-- Start with hunger 20, energy 80, happiness 75, bond 0, and cleanliness 100. Clamp every value to 0–100. Higher hunger means the pet needs food. For each whole awake minute add 1 hunger and subtract 1 energy and happiness. For each sleeping minute add 3 energy and 1 hunger. Compute elapsed minutes from monotonic time so timer jitter does not change a rate.
-- Feeding reduces hunger by 25. Petting adds 8 happiness and 2 bond. Accept care actions at most once per second. In descending priority the moods are sleeping, startled for three seconds after a shake, hungry at hunger 70 or higher, tired at energy 25 or lower, happy at happiness 75 or higher, and curious.
+- The pet starts with hunger 20, energy 76, happiness 75, bond 0, and cleanliness 100. Values stay between 0 and 100. Hunger and cleanliness change by elapsed minutes. Happiness also changes when those needs go unmet or the owner interacts with the pet.
+- Greetings, listening, and active care have their own expressions. Otherwise, brief reactions take priority over sleepiness, unmet needs, and sustained low happiness. Sleepiness starts when the pet rests or has 24 energy or less.
 - Use the BSP’s NAND storage component with two save files. Alternate writes and close the new file before advancing the saved generation. Include a schema version, generation, payload length, and checksum. On boot, select the newest valid supported record or start with defaults. Checkpoint dirty state once per minute and before orderly sleep; a sudden power loss can drop the latest interval. Time decay resumes from boot unless a reliable wall clock is available.
 - Test rate calculations with a fake clock, clamping, care cooldown, mood priority, unsupported schema, and recovery with the newest save truncated. Test a power cut during a write on the board.
 
@@ -75,7 +79,7 @@ The emulator smoke test exercises each button and checks the resulting state. Ca
 - Keep the capsule pet on the selected enclosure’s walkable floor. Perspective scales the pet with depth. Plant one foot as the other swings forward. A double tap speeds up travel. Tint the contact shadow for the enclosure floor and keep geometry and LVGL objects allocated across frames.
 - The pet sits upright at a spot it reaches while exploring. It sits after the first autonomous walk in an enclosure, then after two to four further autonomous walks or when low on energy. Walks and dashes spend energy. Seated rest restores it. The thought bubble reflects the pet's energy, mood, surroundings, and confirmed gaze greetings.
 - The pet blinks and glances during quiet moments. It smiles or tilts its head when petted. Three rapid face taps make it scowl and tense briefly. Hunger or the end of a rally can make it droop, and low cleanliness makes it wrinkle its face and recoil. It tucks its arms and scans when a voice turn fails or it needs a break from play. The beach-ball rally brings a wide grin and quick bobs. Ask about its mood and it answers in its thought bubble.
-- The pet yawns as it settles into a sit, lifts the dew to sip, and raises its arm before waving. Its upper body shifts over planted feet. Expression-only updates reuse the rendered body.
+- The pet settles into a sit with a small smile, gradually closes its eyes, and opens them again before standing. It lifts the dew to sip and raises its arm before waving. Its upper body shifts over planted feet. Expression-only updates reuse the rendered body.
 - The thought bubble shows **Listening** during capture and **Thinking** while it waits for a voice reply.
 - Use simulator captures to check layout and scripted taps. Confirm contrast, visibility from typical demo angles, physical touch alignment, display orientation, and tap-to-pixels latency on the board.
 
@@ -86,6 +90,12 @@ cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
   firmware/main/blob_model.c firmware/main/care_objects.c -lm -o /tmp/aerocub-check-pet-model
 /tmp/aerocub-check-pet-model
 ```
+
+### Avatar customization
+
+**Customize** opens a full-screen, touch-driven editor on the board and in the emulator. There are three styles each for eyes, mouth, body, arms, hands, and feet, and four colors. Drag the preview or use the arrows to turn the mesh through 360°. Apply keeps the new look across enclosures. Cancel discards the draft. BOOT discards the draft and switches enclosures. Appearance is saved for the running session.
+
+The editor and enclosure share a part catalog, an appearance record, and the same geometric renderer. Body profiles also shape the surface used for eyes, brows, and mouth. Limb variants use the same joints, sole profile, and inner grip alignment. The editor reuses the sprite buffer and updates the preview as you turn it or choose a new style. Its widgets are allocated on entry and released on exit. Needs, movement, and care continue while the editor is open. Appearance across reboots is part of the persistence milestone. [Try the editor](bring-up.md#test-avatar-customization)
 
 ### Docked visits
 

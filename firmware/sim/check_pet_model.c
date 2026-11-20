@@ -8,6 +8,7 @@
 enum { PIXELS = BLOB_WIDTH * BLOB_HEIGHT, COMPACT_LEFT = (BLOB_WIDTH - BLOB_COMPACT_WIDTH) / 2 };
 
 static uint32_t neutral[PIXELS], sprite[PIXELS], full[PIXELS];
+static const blob_appearance_t classic;
 
 static void check_dew(void)
 {
@@ -65,11 +66,11 @@ static void check_bounces(void)
     }
 }
 
-static void check_face(blob_pose_t pose, blob_face_t face)
+static void check_face(blob_pose_t pose, blob_face_t face, const blob_appearance_t *appearance)
 {
     const blob_face_t blink = {.blink = 8, .look = -3};
-    blob_model_render(full, pose, face);
-    blob_model_render(sprite, pose, (blob_face_t){0});
+    blob_model_render(full, pose, face, appearance);
+    blob_model_render(sprite, pose, (blob_face_t){0}, appearance);
     memcpy(neutral, sprite, sizeof(neutral));
     blob_face_render(blink, NULL);
     blob_face_bounds_t bounds;
@@ -97,6 +98,66 @@ static void check_face(blob_pose_t pose, blob_face_t face)
     assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
 }
 
+static void check_resting_shell(void)
+{
+    const blob_face_t resting = {.expression = BLOB_SLEEPY, .blink = 7};
+    for (int squash = 0; squash <= 2; squash++) {
+        blob_model_render(sprite, (blob_pose_t){.sit = BLOB_SIT_MAX, .squash = squash}, resting, &classic);
+        // The cheek pixels well inside the shell must cover the enclosure behind it.
+        for (int y = 44; y < 87; y++) {
+            for (int x = BLOB_WIDTH / 2 - 27; x <= BLOB_WIDTH / 2 + 27; x++) {
+                assert(sprite[y * BLOB_WIDTH + x] >> 24);
+            }
+        }
+    }
+}
+
+static void check_appearance(void)
+{
+    const blob_face_t smile = {.expression = BLOB_SMILING};
+    const blob_pose_t front = {0};
+    blob_model_render(neutral, front, smile, &classic);
+    for (unsigned part = 0; part < BLOB_PART_COUNT; part++) {
+        assert(blob_parts[part].count <= BLOB_PART_MAX_OPTIONS);
+        blob_appearance_t choice = classic;
+        for (unsigned value = 1; value < blob_parts[part].count; value++) {
+            choice.choice[part] = value;
+            blob_model_render(sprite, front, smile, &choice);
+            assert(memcmp(sprite, neutral, sizeof(neutral)) != 0);
+        }
+        choice.choice[part] = blob_parts[part].count;
+        blob_model_render(sprite, front, smile, &choice);
+        assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
+    }
+
+    for (int yaw = -165; yaw <= 180; yaw += 15) {
+        for (int sit = 0; sit <= BLOB_SIT_MAX; sit += 6) {
+            const blob_pose_t stance = {.yaw = yaw, .sit = sit};
+            const int contact = (BLOB_FEET_Y - 1) * BLOB_WIDTH;
+            blob_model_render(neutral, stance, smile, &classic);
+            for (unsigned style = 1; style < blob_parts[BLOB_PART_FEET].count; style++) {
+                const blob_appearance_t feet = {.choice[BLOB_PART_FEET] = style};
+                blob_model_render(sprite, stance, smile, &feet);
+                assert(memcmp(sprite + contact, neutral + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
+            }
+        }
+    }
+
+    for (int scoop = BLOB_SCOOP_STEPS; scoop <= 2 * BLOB_SCOOP_STEPS; scoop++) {
+        const blob_pose_t holding = {.scoop = scoop, .squash = 3};
+        int x, y;
+        blob_model_render(neutral, holding, smile, &classic);
+        blob_scoop_center(scoop, &x, &y);
+        for (unsigned style = 1; style < blob_parts[BLOB_PART_HANDS].count; style++) {
+            const blob_appearance_t hands = {.choice[BLOB_PART_HANDS] = style};
+            int new_x, new_y;
+            blob_model_render(sprite, holding, smile, &hands);
+            blob_scoop_center(scoop, &new_x, &new_y);
+            assert(new_x == x && new_y == y);
+        }
+    }
+}
+
 int main(void)
 {
     const blob_face_t expressions[] = {
@@ -104,61 +165,69 @@ int main(void)
         {.expression = BLOB_SMILING},
         {.expression = BLOB_CURIOUS, .look = 3},
         {.expression = BLOB_ALERT, .look = -3},
-        {.expression = BLOB_SLEEPY, .mouth = 6},
+        {.expression = BLOB_SLEEPY, .blink = 7},
         {.expression = BLOB_SAD},
         {.expression = BLOB_ANGRY},
         {.expression = BLOB_DISGUSTED, .look = -2},
         {.expression = BLOB_ANXIOUS, .look = 3},
         {.expression = BLOB_EXCITED},
+        {.expression = BLOB_LOW},
     };
+    const blob_appearance_t lilac = {.choice[BLOB_PART_COLOR] = BLOB_LILAC};
+    const blob_appearance_t round = {.choice = {2, 2, 1, 2, 1, 2, BLOB_MINT}};
+    const blob_appearance_t pear = {.choice = {1, 1, 2, 1, 2, 1, BLOB_PEACH}};
     for (int yaw = -165; yaw <= 180; yaw += 15) {
         for (int sit = 0; sit <= BLOB_SIT_MAX; sit += 6) {
             for (int bank = -5; bank <= 5; bank += 5) {
                 blob_pose_t pose = {
                     .yaw = yaw, .bank = bank, .sit = sit, .squash = 2,
-                    .arm_swing = 5, .color = BLOB_LILAC,
+                    .arm_swing = 5,
                     .feet = {{-7, 4, 0}, {7, -4, 8}},
                 };
                 for (unsigned i = 0; i < sizeof(expressions) / sizeof(*expressions); i++) {
-                    check_face(pose, expressions[i]);
+                    check_face(pose, expressions[i], &lilac);
                 }
+                check_face(pose, expressions[8], &round);
+                check_face(pose, expressions[8], &pear);
                 pose.wave = 12;
                 pose.wave_sway = 4;
-                check_face(pose, expressions[1]);
+                check_face(pose, expressions[1], &round);
                 pose.wave = 0;
                 pose.wave_sway = 0;
                 pose.scoop = BLOB_SCOOP_STEPS * 2;
-                check_face(pose, expressions[1]);
+                check_face(pose, expressions[1], &pear);
                 pose.scoop = 0;
                 pose.squash = -4;
-                check_face(pose, (blob_face_t){.expression = BLOB_EXCITED});
+                check_face(pose, (blob_face_t){.expression = BLOB_EXCITED}, &round);
             }
         }
     }
 
     const blob_pose_t stance = {.feet = {{0, 2, 0}, {0, -4, 6}}};
     const int contact = (BLOB_FEET_Y - 1) * BLOB_WIDTH;
-    blob_model_render(neutral, stance, (blob_face_t){0});
+    blob_model_render(neutral, stance, (blob_face_t){0}, &classic);
     blob_pose_t leaning = stance;
     leaning.bank = 5;
-    blob_model_render(sprite, leaning, (blob_face_t){0});
+    blob_model_render(sprite, leaning, (blob_face_t){0}, &classic);
     assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
 
     int x, low, high;
     leaning.bank = 0;
     leaning.scoop = BLOB_SCOOP_STEPS;
     leaning.squash = 7;
-    blob_model_render(sprite, leaning, (blob_face_t){0});
+    blob_model_render(sprite, leaning, (blob_face_t){0}, &classic);
     blob_scoop_center(leaning.scoop, &x, &low);
     assert(x == 0 && low < 0 && low > -15);
     leaning.scoop = BLOB_SCOOP_STEPS * 2;
-    blob_model_render(sprite, leaning, (blob_face_t){0});
+    blob_model_render(sprite, leaning, (blob_face_t){0}, &classic);
     blob_scoop_center(leaning.scoop, &x, &high);
     assert(x == 0 && high < low - 20);
     assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
+    check_resting_shell();
+    check_appearance();
     check_dew();
     check_bounces();
 
-    puts("Face refresh, sprite bounds, foot contact, dew grip, and prop bounce checks passed.");
+    puts("Face refresh, appearance options, sprite bounds, foot contact, dew grip, and prop bounce checks passed.");
     return 0;
 }
