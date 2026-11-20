@@ -97,6 +97,17 @@ cc -std=c11 -O2 -I firmware/main firmware/sim/check_pet_model.c \
 
 The editor and enclosure share a part catalog, an appearance record, and the same geometric renderer. Body profiles also shape the surface used for eyes, brows, and mouth. Limb variants use the same joints, sole profile, and inner grip alignment. The editor reuses the sprite buffer and updates the preview as you turn it or choose a new style. Its widgets are allocated on entry and released on exit. Needs, movement, and care continue while the editor is open. Appearance across reboots is part of the persistence milestone. [Try the editor](bring-up.md#test-avatar-customization)
 
+### Queued next · First-run pet creation
+
+Show a brief Frutiger Aero splash screen with the **Aerocub** logo or wordmark on startup. Advance automatically to **Create Pet** on first launch, or open the saved pet's enclosure when setup is complete. Keep the design and enclosure choice as a draft until the user finishes setup.
+
+1. Choose **Organic**, **Inorganic**, or **Hybrid**. Organic parts have soft surfaces. Inorganic parts have metal or cybernetic finishes. Hybrid lets the user mix the two materials across parts of the same pet.
+2. Reuse the rotatable 3D preview and the existing eye, mouth, body, arm, hand, and foot styles and individual colors. Preview each material on the pet as the user edits it.
+3. After finishing the appearance, name the pet.
+4. Choose one enclosure from Meadow, Lagoon, or Glasshouse. **Create Pet** saves the name, finished appearance, and enclosure together, then opens that enclosure.
+
+After creation, the pet lives in its chosen enclosure. A transparent name tag follows above the pet as it walks. Keep the name readable against each enclosure and give thought bubbles room when both are visible. The touchscreen and BOOT button follow the single-enclosure rule, and rebooting restores the named pet in the same place. Test both paths from the splash screen, all three material types, hybrid part combinations, name tag tracking, and restoring the named pet on both the board and in the emulator.
+
 ### Docked visits
 
 Two physically docked kits running the linked build negotiate a contact session over ESP-NOW. Each pet waves and gets a small happiness boost when a neighbor joins. Tapping the pet sends a greeting on its committed edges. The receiver shows a thought bubble and finishes any current walk before waving. A release or expired session ends the visit.
