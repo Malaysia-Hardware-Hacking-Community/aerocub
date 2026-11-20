@@ -36,7 +36,7 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
     if grep -Fq 'board UI:' "$build/voice.log"; then break; fi
     sleep 1
 done
-python3 ../server/voice.py --emulator "$port" >"$build/voice-relay.log" 2>&1 &
+"${AEROCUB_VOICE_PYTHON:-python3}" ../server/voice.py --emulator "$port" >"$build/voice-relay.log" 2>&1 &
 relay=$!
 if ! wait "$emulator" || ! wait "$relay" ||
     ! grep -Eq 'Voice intent L \(1[01][0-9] audio packets\)' "$build/voice-relay.log" ||

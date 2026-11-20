@@ -26,16 +26,23 @@ def serve(command):
         command.extend(("--web-dir", str(original)))
         index = len(command) - 1
 
-    # shortcut: overlay the pinned web UI until esp32sim supports mute and the rounded-square panel.
+    # shortcut: overlay the pinned runner until it supports Aerocub's controls and complete frames.
     with TemporaryDirectory(prefix="aerocub-web-") as working:
         web = Path(working) / "web"
         shutil.copytree(original, web)
-        shutil.copyfile(Path(__file__).with_name("web-controls.js"), web / "aerocub.js")
+        shutil.copyfile(Path(__file__).with_name("web-controls.js"), web / "aerocub.mjs")
+        shutil.copyfile(Path(__file__).with_name("panel-frames.mjs"), web / "panel-frames.mjs")
         page = web / "run.html"
         html = page.read_text(encoding="utf-8")
-        if "</body>" not in html:
+        handler = "function handleMessage(data) {"
+        startup = "drawRing(); connect();"
+        if handler not in html or startup not in html or "</body>" not in html:
             raise SystemExit("Could not load the esp32sim runner page")
-        page.write_text(html.replace("</body>", '<script src="aerocub.js"></script>\n</body>', 1),
+        html = html.replace(startup, "drawRing();", 1)
+        html = html.replace(handler, handler + "\n    if (window.aerocubFrameFilter) {\n"
+                            "      data = window.aerocubFrameFilter(data);\n"
+                            "      if (data === null) return;\n    }", 1)
+        page.write_text(html.replace("</body>", '<script type="module" src="aerocub.mjs"></script>\n</body>', 1),
                         encoding="utf-8")
         command[index] = str(web)
         with subprocess.Popen(command) as emulator:

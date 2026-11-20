@@ -266,13 +266,13 @@ static void face_oval(float x, float y, float width, float height)
     }
 }
 
-static void face_arc(float x, float y, float width, float rise)
+static void face_arc(float x, float y, float width, float rise, float slope)
 {
-    vertex_t previous_top = face_point(x - width, y + rise + 0.75f);
-    vertex_t previous_bottom = face_point(x - width, y + rise - 0.75f);
+    vertex_t previous_top = face_point(x - width, y + rise - slope + 0.75f);
+    vertex_t previous_bottom = face_point(x - width, y + rise - slope - 0.75f);
     for (int i = 1; i <= 8; i++) {
         const float t = i * 0.25f - 1.0f;
-        const float center = y + rise * t * t;
+        const float center = y + rise * t * t + slope * t;
         const float thickness = 1.1f - 0.35f * t * t;
         const vertex_t top = face_point(x + width * t, center + thickness);
         const vertex_t bottom = face_point(x + width * t, center - thickness);
@@ -308,6 +308,7 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
     const float look = face.look;
     float left_height = 6.4f, right_height = 5.7f;
     float left_y = 68.0f, right_y = 66.0f;
+    float brow = 0, brow_tilt = 0;
     switch (face.expression) {
     case BLOB_SMILING:
         left_height = 4.4f;
@@ -327,22 +328,69 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         left_y -= 2.0f;
         right_y -= 2.0f;
         break;
+    case BLOB_SAD:
+        left_height = 4.1f;
+        right_height = 3.8f;
+        left_y -= 3.0f;
+        right_y -= 3.0f;
+        brow = 9.0f;
+        brow_tilt = 2.4f;
+        break;
+    case BLOB_ANGRY:
+        left_height = 3.8f;
+        right_height = 3.8f;
+        brow = 8.0f;
+        brow_tilt = -3.5f;
+        break;
+    case BLOB_DISGUSTED:
+        left_height = 3.0f;
+        right_height = 4.5f;
+        left_y += 2.0f;
+        brow = 9.0f;
+        brow_tilt = -1.5f;
+        break;
+    case BLOB_ANXIOUS:
+        left_height = 7.4f;
+        right_height = 7.0f;
+        brow = 12.0f;
+        brow_tilt = 1.6f;
+        break;
+    case BLOB_EXCITED:
+        left_height = 7.8f;
+        right_height = 7.1f;
+        left_y += 1.0f;
+        right_y += 1.0f;
+        break;
     default:
         break;
     }
     if (face.blink >= 7) {
         const float curve = face.expression == BLOB_SMILING ? -1.5f : 0.9f;
-        face_arc(-13.0f + look, left_y, 4.5f, curve);
-        face_arc(13.0f + look, right_y, 4.2f, curve);
+        face_arc(-13.0f + look, left_y, 4.5f, curve, 0);
+        face_arc(13.0f + look, right_y, 4.2f, curve, 0);
     } else {
         const float openness = (8 - face.blink) / 8.0f;
         face_oval(-13.0f + look, left_y, 5.0f, left_height * openness);
         face_oval(13.0f + look, right_y, 4.6f, right_height * openness);
     }
+    if (brow) {
+        face_arc(-13.0f, left_y + brow, 5.3f, -1.1f, brow_tilt);
+        face_arc(13.0f, right_y + brow, 5.0f, -1.1f, -brow_tilt);
+    }
     if (face.mouth) {
         face_oval(0, 47.0f, face.expression == BLOB_SLEEPY ? 6.4f : 4.5f, face.mouth);
     } else if (face.expression == BLOB_SMILING) {
-        face_arc(0, 46.0f, 8.0f, 3.6f);
+        face_arc(0, 46.0f, 8.0f, 3.6f, 0);
+    } else if (face.expression == BLOB_EXCITED) {
+        face_arc(0, 45.0f, 9.0f, 4.2f, 0);
+        face_oval(0, 46.5f, 6.0f, 3.5f);
+    } else if (face.expression == BLOB_SAD || face.expression == BLOB_ANGRY) {
+        const bool angry = face.expression == BLOB_ANGRY;
+        face_arc(0, 48.0f, angry ? 8.3f : 6.7f, angry ? -1.7f : -4.4f, 0);
+    } else if (face.expression == BLOB_DISGUSTED) {
+        face_arc(1.0f, 47.0f, 6.8f, -1.4f, 2.2f);
+    } else if (face.expression == BLOB_ANXIOUS) {
+        face_arc(0, 47.5f, 4.7f, -2.7f, 0);
     } else if (face.expression == BLOB_CURIOUS || face.expression == BLOB_ALERT) {
         face_oval(look * 0.5f, 47.5f, 2.8f, 2.0f);
     }

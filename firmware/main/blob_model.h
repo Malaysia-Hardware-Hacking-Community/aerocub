@@ -30,6 +30,11 @@ typedef enum {
     BLOB_CURIOUS,
     BLOB_ALERT,
     BLOB_SLEEPY,
+    BLOB_SAD,
+    BLOB_ANGRY,
+    BLOB_DISGUSTED,
+    BLOB_ANXIOUS,
+    BLOB_EXCITED,
 } blob_expression_t;
 
 typedef struct {

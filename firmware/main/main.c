@@ -14,6 +14,7 @@
 #include "bsp/esp_mosaico.h"
 #include "enclosure.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "lvgl.h"
 #if AEROCUB_PET_LINK
 #include "pet_link.h"
@@ -24,12 +25,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+static bool simulator_frame_open;
+
 static esp_err_t simulator_draw(lv_display_t *display, esp_lcd_panel_handle_t panel,
                                  int left, int top, int right, int bottom,
                                  const void *color_map, void *context)
 {
     (void)display;
     (void)context;
+    if (!simulator_frame_open) {
+        simulator_frame_open = true;
+        (void)write(STDOUT_FILENO, "\x1e\n", 2);
+    }
     // shortcut: nudge one pixel in the mutable LVGL buffer until esp32sim stops parsing RGB565 as QSPI headers.
     uint8_t *pixels = (uint8_t *)color_map;
     if (pixels[0] == 0x02 || pixels[0] == 0x32) {
@@ -37,19 +44,35 @@ static esp_err_t simulator_draw(lv_display_t *display, esp_lcd_panel_handle_t pa
     }
     return esp_lcd_panel_draw_bitmap(panel, left, top, right, bottom, color_map);
 }
+
+static void simulator_refresh_done(lv_event_t *event)
+{
+    (void)event;
+    // Drain queued pixels without sending a display command before publishing the frame boundary.
+    if (simulator_frame_open && esp_lcd_panel_io_tx_param(bsp_display_get_panel_io(), -1, NULL, 0) == ESP_OK) {
+        (void)write(STDOUT_FILENO, "\x1f\n", 2);
+        simulator_frame_open = false;
+    }
+}
 #endif
 
 static const char *TAG = "aerocub";
 static bool console_ready;
+static lv_timer_t *motion_timer;
 
 enum {
     SHADOW_W = 68,
     SHADOW_H = 14,
     PROGRESS_MAX = 1024,
     PET_REACTION_MS = 520,
+    PET_DISTRESS_MS = 1100,
+    PET_TAP_CHAIN_MS = 500,
     REST_MS = 3500,
     CARE_MS = 1100,
     BALL_CONTACT_MS = 100,
+    BALL_FLOOR = BEACH_BALL_SIZE - 1,
+    MOTION_MS = 33,
+    PLAY_MOTION_MS = 25,
     DEW_REACH_MS = 150,
     DEW_GRASP_MS = 380,
     DEW_SIP_MS = 640,
@@ -155,15 +178,15 @@ static struct {
     lv_obj_t *bubbles[WASH_BUBBLES];
     lv_point_t dew;
     care_action_t action;
-    uint32_t started, needs_tick;
+    uint32_t started, needs_tick, dew_dropped;
     int hunger, happiness, bond, cleanliness;
 } care = { .hunger = 20, .happiness = 75, .cleanliness = 100 };
 
 static struct {
     lv_obj_t *image;
-    lv_point_t position, from, target, home;
+    lv_point_t position, from, target, home, curve;
     uint32_t roll_start, roll_ms;
-    int spin, drawn_spin, radius;
+    int spin, drawn_spin, radius, bounce_peak;
     ball_phase_t phase;
 } play = { .drawn_spin = 360 };
 
@@ -175,10 +198,12 @@ static struct {
     lv_point_t position, origin, target, last_tap;
     blob_pose_t pose;
     blob_face_t face;
+    blob_expression_t reaction, need_pose;
     uint32_t phase_start, travel_ms, pause_ms, reaction_start, rest_start, bubble_start, bubble_ms, tap_at;
+    uint32_t pet_touch_at, need_pose_start;
     int scale, energy, sit, distance, heading, step_length;
-    int walks_until_sit;
-    bool pose_drawn, reacting, happy, exploring, resting, dashing, waving, tapped, voice_active;
+    int walks_until_sit, pet_touches;
+    bool pose_drawn, happy, exploring, resting, dashing, waving, tapped, voice_active;
 } pet = { .energy = 76 };
 
 static const enclosure_t *current_enclosure(void)
@@ -209,6 +234,50 @@ static void show_thought(const char *text, uint32_t now)
     }
 }
 
+static void react(blob_expression_t expression, uint32_t now)
+{
+    pet.reaction = expression;
+    pet.reaction_start = now;
+}
+
+static blob_expression_t active_reaction(uint32_t now)
+{
+    const uint32_t duration = pet.reaction >= BLOB_SAD ? PET_DISTRESS_MS : PET_REACTION_MS;
+    return now - pet.reaction_start < duration ? pet.reaction : BLOB_NEUTRAL;
+}
+
+static blob_expression_t unmet_need(void)
+{
+    if (care.cleanliness <= 45) {
+        return BLOB_DISGUSTED;
+    }
+    return care.hunger >= 65 ? BLOB_SAD : BLOB_NEUTRAL;
+}
+
+static blob_expression_t mood_at(uint32_t now)
+{
+    const blob_expression_t reaction = active_reaction(now);
+    if (care.action == CARE_PLAY) {
+        if (reaction == BLOB_ANXIOUS) {
+            return reaction;
+        }
+        return play.phase == BALL_READY || play.phase == BALL_OUTBOUND ? BLOB_EXCITED : BLOB_ALERT;
+    }
+    if (care.action == CARE_FEED) {
+        return pet.travel_ms || now - care.started < DEW_SIP_MS ? BLOB_ALERT : BLOB_SMILING;
+    }
+    if (care.action == CARE_CLEAN) {
+        return BLOB_SMILING;
+    }
+    if (reaction != BLOB_NEUTRAL) {
+        return reaction;
+    }
+    if (pet.resting || pet.energy <= 24) {
+        return BLOB_SLEEPY;
+    }
+    return unmet_need();
+}
+
 static void answer_voice(char intent, uint32_t now)
 {
     pet.voice_active = false;
@@ -216,10 +285,21 @@ static void answer_voice(char intent, uint32_t now)
     const char *reply;
     switch (intent) {
         case 'G': reply = "Hi! Good to see you."; break;
-        case 'M':
-            reply = pet.resting || pet.energy <= 24 ? "I'm feeling sleepy." :
-                    care.happiness >= 75 ? "I'm feeling happy!" : "I'm feeling curious.";
+        case 'M': {
+            switch (mood_at(now)) {
+                case BLOB_SLEEPY: reply = "I'm feeling sleepy."; break;
+                case BLOB_SAD: reply = "I'm feeling a little low."; break;
+                case BLOB_ANGRY: reply = "I need a little space."; break;
+                case BLOB_DISGUSTED: reply = "Ugh, I could use a bath."; break;
+                case BLOB_ANXIOUS: reply = "I'm a little on edge."; break;
+                case BLOB_EXCITED: reply = "I'm excited to play!"; break;
+                case BLOB_SMILING: reply = "I'm feeling happy!"; break;
+                case BLOB_CURIOUS: reply = "I'm feeling curious."; break;
+                case BLOB_ALERT: reply = "I'm paying attention."; break;
+                default: reply = care.happiness >= 75 ? "I'm feeling happy!" : "I'm feeling curious."; break;
+            }
             break;
+        }
         case 'N':
             reply = care.hunger >= 60 ? "I'd love a golden dew." :
                     pet.energy <= 24 ? "I could use a nap." :
@@ -233,8 +313,14 @@ static void answer_voice(char intent, uint32_t now)
             snprintf(place, sizeof(place), "I'm in %s.", current_enclosure()->name);
             reply = place;
             break;
-        case 'O': reply = "The voice relay timed out."; break;
-        default: reply = "I didn't catch that. Try again?"; break;
+        case 'O':
+            react(BLOB_ANXIOUS, now);
+            reply = "The voice relay timed out.";
+            break;
+        default:
+            react(BLOB_ANXIOUS, now);
+            reply = "I didn't catch that. Try again?";
+            break;
     }
     set_thought(reply, now, VOICE_THOUGHT_MS);
 #if CONFIG_AEROCUB_SIMULATOR
@@ -312,20 +398,26 @@ static void set_destination(lv_point_t target, const char *reason, bool dash, bo
     ESP_LOGI(TAG, "roam: %s %d,%d", reason, (int)pet.target.x, (int)pet.target.y);
 }
 
-static void draw_prop_shadow(lv_point_t point, int scale)
+static void draw_prop_shadow(lv_point_t point, int scale, int lift)
 {
-    lv_image_set_scale(care.prop_shadow, scale);
+    lv_image_set_scale(care.prop_shadow, scale + lift);
+    const lv_opa_t opacity = LV_MAX(LV_OPA_20, LV_OPA_50 - 2 * lift);
+    if (lv_obj_get_style_image_opa(care.prop_shadow, LV_PART_MAIN) != opacity) {
+        lv_obj_set_style_image_opa(care.prop_shadow, opacity, 0);
+    }
     lv_obj_set_pos(care.prop_shadow, point.x - SHADOW_W / 2, point.y - SHADOW_H / 2);
 }
 
-static void draw_ball(void)
+static void draw_ball(care_bounce_t motion)
 {
     const int scale = scale_at(play.position.y);
-    play.radius = BEACH_BALL_SIZE * scale / (2 * LV_SCALE_NONE);
-    draw_prop_shadow(play.position, scale * 3 / 5);
+    const int lift = (motion.lift * scale + LV_SCALE_NONE / 2) / LV_SCALE_NONE;
+    play.radius = (BALL_FLOOR - BEACH_BALL_SIZE / 2) * scale / LV_SCALE_NONE;
+    draw_prop_shadow(play.position, scale * 3 / 5, lift);
     lv_obj_set_pos(play.image, play.position.x - BEACH_BALL_SIZE / 2,
-                   play.position.y - BEACH_BALL_SIZE);
-    lv_image_set_scale(play.image, scale);
+                   play.position.y - BALL_FLOOR - lift);
+    lv_image_set_scale_x(play.image, scale * (100 + motion.squash / 2) / 100);
+    lv_image_set_scale_y(play.image, scale * (100 - motion.squash) / 100);
     if (play.drawn_spin != play.spin) {
         beach_ball_render(ball_pixels, play.spin);
         lv_obj_invalidate(play.image);
@@ -338,15 +430,28 @@ static void roll_ball(lv_point_t target, ball_phase_t phase, uint32_t now)
     play.from = play.position;
     play.target = target;
     play.roll_start = now;
-    const int distance = LV_MAX(abs(target.x - play.from.x), abs(target.y - play.from.y));
+    const int dx = target.x - play.from.x;
+    const int dy = target.y - play.from.y;
+    const int distance = LV_MAX(1, LV_MAX(abs(dx), abs(dy)));
+    const uint32_t toss = esp_random();
+    const int bend = (int)(toss % 17) - 8;
+    play.curve = (lv_point_t){ bend * dy / distance, -bend * dx / distance };
+    play.bounce_peak = (phase == BALL_OUTBOUND ? 26 : 21) + (int)((toss >> 8) % 11);
     play.roll_ms = 240 + 3 * distance;
     play.phase = phase;
+    if (phase == BALL_OUTBOUND) {
+        lv_timer_set_period(motion_timer, PLAY_MOTION_MS);
+        lv_timer_ready(motion_timer);
+    }
 }
 
-static void send_ball(uint32_t now)
+static void send_ball(int tap_offset, uint32_t now)
 {
     const int side = pet.position.x < play.home.x ? 1 : -1;
-    const lv_point_t target = {play.home.x + side * 94, play.home.y - 65};
+    const uint32_t toss = esp_random();
+    const int distance = LV_CLAMP(86, 92 + (int)(toss % 9) - 4 - side * tap_offset / 3, 98);
+    const int depth = 65 + (int)((toss >> 8) % 15) - 7;
+    const lv_point_t target = {play.home.x + side * distance, play.home.y - depth};
     roll_ball(enclosure_ground(current_enclosure(), target), BALL_OUTBOUND, now);
     show_thought("I can catch it!", now);
 }
@@ -365,18 +470,24 @@ static void advance_ball(uint32_t now)
     const int phase = elapsed * PROGRESS_MAX / play.roll_ms;
     const int remaining = PROGRESS_MAX - phase;
     const int progress = PROGRESS_MAX - remaining * remaining / PROGRESS_MAX;
-    const lv_point_t next = {
-        play.from.x + (play.target.x - play.from.x) * progress / PROGRESS_MAX,
-        play.from.y + (play.target.y - play.from.y) * progress / PROGRESS_MAX,
-    };
-    play.spin = (play.spin + 4 * (next.x - play.position.x) + 2 * (next.y - play.position.y)) % 360;
+    const int bow = 4 * progress * (PROGRESS_MAX - progress) / PROGRESS_MAX;
+    const lv_point_t next = enclosure_ground(current_enclosure(), (lv_point_t){
+        play.from.x + ((play.target.x - play.from.x) * progress + play.curve.x * bow) / PROGRESS_MAX,
+        play.from.y + ((play.target.y - play.from.y) * progress + play.curve.y * bow) / PROGRESS_MAX,
+    });
+    const int dx = abs(next.x - play.position.x);
+    const int dy = abs(next.y - play.position.y);
+    const int travelled = LV_MAX(dx, dy) + LV_MIN(dx, dy) / 2;
+    const int direction = play.target.x >= play.from.x ? 1 : -1;
+    play.spin = (play.spin + direction * travelled * 57 / LV_MAX(1, play.radius)) % 360;
     play.position = next;
-    draw_ball();
+    draw_ball(beach_ball_motion(elapsed, play.roll_ms, play.bounce_peak));
     if (elapsed < play.roll_ms) {
         return;
     }
     if (play.phase == BALL_RETURNING) {
         play.phase = BALL_READY;
+        lv_timer_set_period(motion_timer, MOTION_MS);
         ESP_LOGI(TAG, "play: ball ready %d,%d", (int)play.position.x, (int)play.position.y);
         show_thought("Your turn! Tap the ball.", now);
     } else {
@@ -393,6 +504,7 @@ static void end_care(void)
         return;
     }
     if (care.action == CARE_PLAY) {
+        lv_timer_set_period(motion_timer, MOTION_MS);
         pet.travel_ms = 0;
         pet.phase_start = lv_tick_get();
         pet.pause_ms = 600;
@@ -579,10 +691,13 @@ static void draw_dew(int scoop, uint32_t now)
     }
 
     int scale = scale_at(care.dew.y);
-    const int fall = approaching ? LV_MIN(age, 200) : 200;
+    const care_bounce_t drop = dew_drop_motion(now - care.dew_dropped);
+    int squash = drop.squash;
     int x = care.dew.x;
-    int y = care.dew.y - DEW_FLOOR_OFFSET * scale / LV_SCALE_NONE - 22 * (40000 - fall * fall) / 40000;
-    int tilt = 0;
+    int y = care.dew.y - (DEW_FLOOR_OFFSET * (100 - squash) + 100 * drop.lift) * scale /
+                         (100 * LV_SCALE_NONE);
+    int tilt = drop.lift > 2 ? 2 * squash : 0;
+    int shadow_lift = drop.lift * scale / LV_SCALE_NONE;
     int shadow = scale * 2 / 5;
     if (scoop) {
         int palm_x, palm_y;
@@ -592,16 +707,20 @@ static void draw_dew(int scoop, uint32_t now)
         y += (pet.position.y + palm_y * pet.scale / LV_SCALE_NONE - y) * grip / PROGRESS_MAX;
         const int sip = care_progress(age - DEW_SIP_MS, DEW_FINISH_MS - DEW_SIP_MS);
         const int lift = LV_MAX(0, scoop - BLOB_SCOOP_STEPS);
+        const int jiggle = dew_jiggle(age - DEW_GRASP_MS + 80, -31) + dew_jiggle(age - DEW_SIP_MS, 23);
+        squash += jiggle * grip / PROGRESS_MAX;
         y -= 6 * sip / PROGRESS_MAX;
         scale = LV_MAX(1, scale * (PROGRESS_MAX - sip) / PROGRESS_MAX);
-        tilt = -17 * lift;
+        tilt = -17 * lift + 3 * jiggle * grip / PROGRESS_MAX;
+        shadow_lift += 2 * lift;
         shadow = shadow * (BLOB_SCOOP_STEPS - lift) / BLOB_SCOOP_STEPS;
     }
     lv_image_set_rotation(care.food, tilt);
-    lv_image_set_scale(care.food, scale);
+    lv_image_set_scale_x(care.food, scale * (100 + squash / 2) / 100);
+    lv_image_set_scale_y(care.food, scale * (100 - squash) / 100);
     lv_obj_set_pos(care.food, x - DEW_WIDTH / 2, y - DEW_HEIGHT / 2);
     if (shadow) {
-        draw_prop_shadow(care.dew, shadow);
+        draw_prop_shadow(care.dew, shadow, shadow_lift);
     }
     lv_obj_set_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN, !shadow);
 }
@@ -672,36 +791,104 @@ static void wave_pose(blob_pose_t *pose, int phase)
     pose->wave_sway = 5 * lv_trigo_sin((phase - 24) * 7) * pose->wave / (12 * LV_TRIGO_SIN_MAX);
 }
 
-static blob_face_t expression_at(const blob_pose_t *pose, uint32_t now, bool direct_gaze)
+static void animate_emotion(blob_pose_t *pose, blob_expression_t expression, uint32_t now, bool direct_gaze)
 {
-    blob_face_t face = {0};
+    if (expression == BLOB_NEUTRAL || expression == BLOB_ALERT || expression == BLOB_SLEEPY) {
+        return;
+    }
+    const bool reacting = active_reaction(now) == expression;
+    if ((pet.resting || pet.travel_ms) && !reacting) {
+        return;
+    }
+    uint32_t age = reacting ? now - pet.reaction_start : now - pet.phase_start;
+    if (!reacting && (expression == BLOB_SAD || expression == BLOB_DISGUSTED)) {
+        if (pet.need_pose != expression) {
+            pet.need_pose = expression;
+            pet.need_pose_start = now;
+        }
+        age = now - pet.need_pose_start;
+    }
+    if (expression == BLOB_EXCITED) {
+        age = now - play.roll_start;
+        if (play.phase == BALL_READY) {
+            age -= BALL_CONTACT_MS + play.roll_ms;
+        }
+    }
+    const int duration = reacting && expression >= BLOB_SAD ?
+                         PET_DISTRESS_MS : PET_REACTION_MS;
+    const int phase = LV_MIN(age, (uint32_t)duration) * 180 / duration;
+    const int ease = lv_trigo_sin(phase);
+    switch (expression) {
+        case BLOB_SMILING:
+        case BLOB_CURIOUS: {
+            const int tilt = (expression == BLOB_SMILING ? -3 : 5) * ease / LV_TRIGO_SIN_MAX;
+            pose->bank = LV_CLAMP(-5, pose->bank + tilt, 5);
+            pose->squash = LV_MAX(pose->squash, (expression == BLOB_SMILING ? 3 : 1) * ease / LV_TRIGO_SIN_MAX);
+            break;
+        }
+        case BLOB_SAD: {
+            const int slump = reacting ? ease * PROGRESS_MAX / LV_TRIGO_SIN_MAX :
+                              care_progress(LV_MIN(age, 500U), 500);
+            pose->squash = 8 * slump / PROGRESS_MAX;
+            pose->bank = -4 * slump / PROGRESS_MAX;
+            break;
+        }
+        case BLOB_ANGRY:
+            pose->squash = LV_MAX(pose->squash, 8 * ease / LV_TRIGO_SIN_MAX);
+            pose->scoop = 8 * ease / LV_TRIGO_SIN_MAX;
+            pose->bank = LV_CLAMP(-5, pose->bank + 4 * lv_trigo_sin(phase * 4) / LV_TRIGO_SIN_MAX, 5);
+            break;
+        case BLOB_DISGUSTED:
+            pose->squash = 3 + 5 * ease / LV_TRIGO_SIN_MAX;
+            pose->bank = 4 + 3 * ease / LV_TRIGO_SIN_MAX;
+            pose->scoop = 6 * ease / LV_TRIGO_SIN_MAX;
+            if (!direct_gaze) {
+                pose->yaw = -18 * ease / LV_TRIGO_SIN_MAX;
+            }
+            break;
+        case BLOB_ANXIOUS: {
+            const int shiver = lv_trigo_sin(phase * 6) * ease / LV_TRIGO_SIN_MAX;
+            pose->squash = LV_MAX(pose->squash, 6 * ease / LV_TRIGO_SIN_MAX);
+            pose->scoop = 9 * ease / LV_TRIGO_SIN_MAX;
+            pose->bank = LV_CLAMP(-5, pose->bank + 3 * shiver / LV_TRIGO_SIN_MAX, 5);
+            break;
+        }
+        case BLOB_EXCITED:
+            pose->squash = -4 * abs(lv_trigo_sin(phase * 2)) / LV_TRIGO_SIN_MAX;
+            pose->arm_swing = 6 * lv_trigo_sin(phase * 2) / LV_TRIGO_SIN_MAX;
+            break;
+        default:
+            break;
+    }
+}
+
+static blob_face_t expression_at(blob_expression_t expression, uint32_t now, bool direct_gaze)
+{
+    blob_face_t face = {.expression = expression};
     const int cycle = now % 7600;
     const int blink_age = cycle - (cycle < 4000 ? 1860 : 5290);
     if (blink_age >= 0 && blink_age < 175) {
         face.blink = LV_MIN(8, LV_MIN(blink_age, 175 - blink_age) * 8 / 60);
     }
-    if (pose->wave || care.action == CARE_CLEAN || (care.action == CARE_PLAY && play.phase == BALL_READY)) {
-        face.expression = BLOB_SMILING;
-    } else if (care.action == CARE_FEED) {
+    if (care.action == CARE_FEED) {
         const uint32_t sip = now - care.started;
-        face.expression = pet.travel_ms || sip < DEW_SIP_MS ? BLOB_ALERT : BLOB_SMILING;
         if (!pet.travel_ms && sip >= DEW_SIP_MS && sip < DEW_FINISH_MS) {
             face.mouth = 3;
             face.blink = LV_MAX(face.blink, 5 * lv_trigo_sin((sip - DEW_SIP_MS) * 180 /
                                                            (DEW_FINISH_MS - DEW_SIP_MS)) / LV_TRIGO_SIN_MAX);
         }
-    } else if (care.action == CARE_PLAY || (pet.voice_active && now - pet.bubble_start < VOICE_THOUGHT_MS)) {
-        face.expression = BLOB_ALERT;
-    } else if (pet.reacting) {
-        face.expression = pet.happy ? BLOB_SMILING : BLOB_CURIOUS;
-        face.look = !pet.happy && !direct_gaze ? 2 : 0;
-    } else if (pet.resting) {
-        face.expression = BLOB_SLEEPY;
+    } else if (expression == BLOB_CURIOUS && !direct_gaze) {
+        face.look = 2;
+    } else if (expression == BLOB_ANXIOUS && !direct_gaze) {
+        face.look = 3 * lv_trigo_sin((now - pet.reaction_start) * 720 / PET_DISTRESS_MS) / LV_TRIGO_SIN_MAX;
+    } else if (expression == BLOB_DISGUSTED && !direct_gaze) {
+        face.look = -2;
+    } else if (expression == BLOB_SLEEPY && pet.resting) {
         const uint32_t age = now - pet.rest_start;
         if (age > 220 && age < 940) {
             face.mouth = 6 * lv_trigo_sin((age - 220) * 180 / 720) / LV_TRIGO_SIN_MAX;
         }
-    } else if (!pet.travel_ms && !direct_gaze) {
+    } else if (expression == BLOB_NEUTRAL && !pet.travel_ms && !direct_gaze) {
         const int glance = now % 2700;
         if (glance < 640) {
             const int offset = LV_MIN(3, LV_MIN(glance, 640 - glance) / 45);
@@ -786,6 +973,7 @@ static void wander(lv_timer_t *timer)
     }
     if (buttons & BOARD_VOICE_ERROR) {
         pet.voice_active = false;
+        react(BLOB_ANXIOUS, now);
         set_thought("I couldn't record that.", now, VOICE_THOUGHT_MS);
     }
     if (console_ready) {
@@ -822,6 +1010,9 @@ static void wander(lv_timer_t *timer)
     }
 #endif
     advance_needs(now);
+    if (pet.need_pose != BLOB_NEUTRAL && pet.need_pose != unmet_need()) {
+        pet.need_pose = BLOB_NEUTRAL;
+    }
     bool wave_started, direct_gaze;
     const int wave = attention_wave(now, &wave_started, &direct_gaze);
     blob_pose_t pose = {0};
@@ -860,16 +1051,11 @@ static void wander(lv_timer_t *timer)
     }
     animate_care(&pose, now);
 
-    if (pet.reacting) {
-        const uint32_t age = now - pet.reaction_start;
-        pet.reacting = age < PET_REACTION_MS;
-        if (pet.reacting && wave < 0 && !neighbor_wave && !pet.resting && care.action == CARE_NONE) {
-            const int ease = lv_trigo_sin(age * 180 / PET_REACTION_MS);
-            const int tilt = (pet.happy ? -3 : 5) * ease / LV_TRIGO_SIN_MAX;
-            pose.bank = LV_CLAMP(-5, pose.bank + tilt, 5);
-            pose.squash = LV_MAX(pose.squash, (pet.happy ? 3 : 1) * ease / LV_TRIGO_SIN_MAX);
-        }
-    }
+    const bool greeting = wave >= 0 || neighbor_wave;
+    const bool listening = pet.voice_active && now - pet.bubble_start < VOICE_THOUGHT_MS;
+    const bool listening_face = listening && (care.action == CARE_NONE || care.action == CARE_PLAY);
+    const blob_expression_t expression = greeting ? BLOB_SMILING :
+                                         listening_face ? BLOB_ALERT : mood_at(now);
     const int desired_sit = pet.resting ? BLOB_SIT_MAX : 0;
     pet.sit += LV_CLAMP(-1, desired_sit - pet.sit, 1);
     pose.sit = pet.sit;
@@ -881,10 +1067,13 @@ static void wander(lv_timer_t *timer)
             pose.squash = 2 * lv_trigo_sin((age - 1300) * 180 / 1100) / LV_TRIGO_SIN_MAX;
         }
     }
+    if (!greeting && !listening && (expression == BLOB_EXCITED || care.action == CARE_NONE)) {
+        animate_emotion(&pose, expression, now, direct_gaze);
+    }
     const int turn = (pose.yaw - pet.pose.yaw + 540) % 360 - 180;
     const int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
     pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
-    draw_pet(pose, expression_at(&pose, now, direct_gaze));
+    draw_pet(pose, expression_at(expression, now, direct_gaze));
     if (care.action == CARE_FEED) {
         draw_dew(pose.scoop, now);
     }
@@ -895,12 +1084,20 @@ static void pet_tapped(void)
 #if AEROCUB_PET_LINK
     pet_link_greet();
 #endif
+    const uint32_t now = lv_tick_get();
+    pet.pet_touches = now - pet.pet_touch_at < PET_TAP_CHAIN_MS ? LV_MIN(3, pet.pet_touches + 1) : 1;
+    pet.pet_touch_at = now;
+    if (pet.pet_touches == 3) {
+        react(BLOB_ANGRY, now);
+        show_thought("Easy. I need a moment.", now);
+        ESP_LOGI(TAG, "touch: angry");
+        return;
+    }
     pet.happy = !pet.happy;
-    pet.reacting = true;
-    pet.reaction_start = lv_tick_get();
+    react(pet.happy ? BLOB_SMILING : BLOB_CURIOUS, now);
     const char *thought = pet.energy <= 24 ? "I could use a rest." :
                           pet.happy ? "That made me happy!" : "I wonder what is over there.";
-    show_thought(thought, pet.reaction_start);
+    show_thought(thought, now);
     ESP_LOGI(TAG, "touch: %s", pet.happy ? "happy" : "curious");
 }
 
@@ -921,11 +1118,12 @@ static void habitat_tapped(lv_event_t *event)
             const uint32_t now = lv_tick_get();
             if (pet.energy <= 12) {
                 end_care();
+                react(BLOB_ANXIOUS, now);
                 show_thought("I could use a rest.", now);
                 return;
             }
             ESP_LOGI(TAG, "play: tap %d,%d", (int)point.x, (int)point.y);
-            send_ball(now);
+            send_ball(dx, now);
         }
         return;
     }
@@ -979,7 +1177,8 @@ static bool select_enclosure(unsigned index)
     pet.sit = 0;
     pet.walks_until_sit = 1;
     pet.resting = false;
-    pet.reacting = false;
+    pet.reaction = BLOB_NEUTRAL;
+    pet.pet_touches = 0;
     pet.tapped = false;
     lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(appearance.palette, LV_OBJ_FLAG_HIDDEN);
@@ -1188,6 +1387,8 @@ static void choose_care(lv_event_t *event)
         end_care();
         care.started = 0;
         if (action == CARE_PLAY) {
+            react(BLOB_SAD, now);
+            show_thought("Aw, I was having fun.", now);
             lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
             return;
         }
@@ -1197,11 +1398,13 @@ static void choose_care(lv_event_t *event)
     }
     lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     if (action == CARE_PLAY && pet.energy <= 12) {
+        react(BLOB_ANXIOUS, now);
         show_thought("I could use a rest.", now);
         return;
     }
     care.action = action;
     care.started = now;
+    pet.reaction = BLOB_NEUTRAL;
     pet.tapped = false;
     if (action == CARE_PLAY) {
         const enclosure_t *place = current_enclosure();
@@ -1210,10 +1413,10 @@ static void choose_care(lv_event_t *event)
         play.spin = 0;
         pet.travel_ms = 0;
         pet.resting = false;
-        draw_ball();
+        draw_ball((care_bounce_t){0});
         lv_obj_remove_flag(play.image, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
-        send_ball(now);
+        send_ball(0, now);
         return;
     }
 
@@ -1225,6 +1428,7 @@ static void choose_care(lv_event_t *event)
         const int side = pet.position.x < ENCLOSURE_PIXELS / 2 ? 1 : -1;
         const lv_point_t drop = {pet.position.x + side * 64, pet.position.y + 12};
         care.dew = enclosure_ground(current_enclosure(), drop);
+        care.dew_dropped = now;
         set_destination((lv_point_t){care.dew.x, care.dew.y - 3}, "feed", false, false);
         draw_dew(0, now);
         lv_obj_remove_flag(care.food, LV_OBJ_FLAG_HIDDEN);
@@ -1274,6 +1478,7 @@ static void make_care_menu(lv_obj_t *screen)
     care.food = care_image(screen, &dew_image);
     lv_image_set_pivot(care.food, DEW_WIDTH / 2, DEW_HEIGHT / 2);
     play.image = care_image(screen, &ball_image);
+    lv_image_set_pivot(play.image, BEACH_BALL_SIZE / 2, BALL_FLOOR);
     for (int i = 0; i < WASH_BUBBLES; i++) {
         care.bubbles[i] = care_prop(screen, 0xF0FFFF, 0x76CFE3, 10 + 3 * i);
     }
@@ -1325,6 +1530,7 @@ void app_main(void)
         .custom_draw_bitmap = simulator_draw,
     };
     ESP_ERROR_CHECK(esp_lv_adapter_set_draw_bitmap_callbacks(display, &callbacks, NULL));
+    lv_display_add_event_cb(display, simulator_refresh_done, LV_EVENT_REFR_READY, NULL);
 #endif
     console_ready = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) == 0;
     if (!console_ready) {
@@ -1351,7 +1557,7 @@ void app_main(void)
     make_color_picker(screen);
     make_care_menu(screen);
     if (select_enclosure(0)) {
-        lv_timer_create(wander, 33, NULL);
+        motion_timer = lv_timer_create(wander, MOTION_MS, NULL);
         ESP_LOGI(TAG, "%s", touch ? "ready: enclosure touch enabled" : "ready: display only");
     }
     bsp_display_unlock();
