@@ -1,5 +1,6 @@
 #include "blob_model.h"
 #include "render_math.h"
+#include "sprite_format.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -106,15 +107,18 @@ static uint16_t depth_buffer[BLOB_WIDTH * BLOB_HEIGHT];
 _Static_assert(BLOB_WIDTH * BLOB_HEIGHT <= UINT16_MAX, "Face pixel index must fit in 16 bits");
 static const uint32_t face_inks[BLOB_COLOR_COUNT + 1] = {0x07242F, 0x104B5F, 0x114E37, 0x603178, 0x773423};
 static const uint32_t face_lights[BLOB_COLOR_COUNT + 1] = {0xB9F9FF, 0x80EFFF, 0xA1FFBC, 0xEAC0FF, 0xFFD094};
-static uint32_t face_ink;
+static uint16_t face_ink;
 static struct {
-    uint32_t under[FACE_PIXELS];
+    uint16_t under[FACE_PIXELS];
     uint16_t index[FACE_PIXELS];
     unsigned count;
 } face_pixels;
 // Each mesh finishes with the two rings before the renderer starts another.
 static vertex_t rings[2][SIDES];
-static uint32_t *frame;
+static uint16_t *frame;
+static uint8_t *frame_alpha;
+static int frame_width;
+static int frame_left;
 static float yaw_cos, yaw_sin, bank_cos, bank_sin;
 static float body_height_scale, sprite_scale;
 static blob_color_t color;
@@ -211,8 +215,8 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
         return;
     }
 
-    const int left = (int)render_max(0.0f, render_min(a->x, render_min(b->x, c->x)));
-    const int right = (int)render_min(BLOB_WIDTH - 1, render_max(a->x, render_max(b->x, c->x)));
+    const int left = (int)render_max(frame_left, render_min(a->x, render_min(b->x, c->x)));
+    const int right = (int)render_min(frame_left + frame_width - 1, render_max(a->x, render_max(b->x, c->x)));
     const int top = (int)render_max(0.0f, render_min(a->y, render_min(b->y, c->y)));
     const int bottom = (int)render_min(BLOB_HEIGHT - 1, render_max(a->y, render_max(b->y, c->y)));
     const float inverse = 1.0f / area;
@@ -224,7 +228,7 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
         const float dy = y + 0.5f - a->y;
         float v = (first_dx * acy - dy * acx) * inverse;
         float w = (abx * dy - aby * first_dx) * inverse;
-        const int row_start = y * BLOB_WIDTH;
+        const int row_start = y * frame_width - frame_left;
         for (int x = left; x <= right; x++, v += dv, w += dw) {
             const float u = 1.0f - v - w;
             // Roundoff near a shared edge can otherwise leave a crack between triangles.
@@ -243,7 +247,7 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
                     const unsigned slot = face_pixels.count++;
                     face_pixels.index[slot] = i;
                     face_pixels.under[slot] = frame[i];
-                    frame[i] = (frame[i] & 0xFF000000) | face_ink;
+                    frame[i] = face_ink;
                     depth_buffer[i] |= FACE_MARK;
                 }
                 continue;
@@ -255,16 +259,18 @@ static void triangle(const vertex_t *a, const vertex_t *b, const vertex_t *c, me
             uint32_t alpha = 255;
             if (mesh == SHELL_MESH) {
                 alpha = (uint32_t)render_min(255.0f, u * a->alpha + v * b->alpha + w * c->alpha);
-                const uint32_t under = frame[i];
-                if (alpha < 255 && (under >> 24) == 255) {
+                if (alpha < 255 && frame_alpha[i] == 255) {
+                    const uint16_t under = frame[i];
                     const uint32_t rest = 255 - alpha;
-                    r = (r * alpha + ((under >> 16) & 255) * rest) / 255;
-                    g = (g * alpha + ((under >> 8) & 255) * rest) / 255;
-                    blue = (blue * alpha + (under & 255) * rest) / 255;
+                    const uint32_t red5 = under >> 11, green6 = (under >> 5) & 63, blue5 = under & 31;
+                    r = (r * alpha + ((red5 << 3) | (red5 >> 2)) * rest) / 255;
+                    g = (g * alpha + ((green6 << 2) | (green6 >> 4)) * rest) / 255;
+                    blue = (blue * alpha + ((blue5 << 3) | (blue5 >> 2)) * rest) / 255;
                     alpha = 255;
                 }
             }
-            frame[i] = (alpha << 24) | (r << 16) | (g << 8) | blue;
+            frame[i] = sprite_rgb565(r, g, blue);
+            frame_alpha[i] = alpha;
         }
     }
 }
@@ -385,8 +391,8 @@ static void face_arc(float x, float y, float width, float rise, float slope)
 static void extend_face_bounds(blob_face_bounds_t *bounds)
 {
     for (unsigned i = 0; i < face_pixels.count; i++) {
-        const int x = face_pixels.index[i] % BLOB_WIDTH;
-        const int y = face_pixels.index[i] / BLOB_WIDTH;
+        const int x = face_pixels.index[i] % frame_width;
+        const int y = face_pixels.index[i] / frame_width;
         if (x < bounds->x1) bounds->x1 = x;
         if (x > bounds->x2) bounds->x2 = x;
         if (y < bounds->y1) bounds->y1 = y;
@@ -397,7 +403,7 @@ static void extend_face_bounds(blob_face_bounds_t *bounds)
 void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
 {
     if (bounds) {
-        *bounds = (blob_face_bounds_t){.x1 = BLOB_WIDTH, .y1 = BLOB_HEIGHT, .x2 = -1, .y2 = -1};
+        *bounds = (blob_face_bounds_t){.x1 = frame_width, .y1 = BLOB_HEIGHT, .x2 = -1, .y2 = -1};
         extend_face_bounds(bounds);
     }
     while (face_pixels.count) {
@@ -479,7 +485,8 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         break;
     }
     const uint32_t *inks = visor_face ? face_lights : face_inks;
-    face_ink = inks[rendered_appearance.tint[BLOB_PART_EYES]];
+    const uint32_t eye_color = inks[rendered_appearance.tint[BLOB_PART_EYES]];
+    face_ink = sprite_rgb565(eye_color >> 16, eye_color >> 8, eye_color);
     if (face.blink >= 7) {
         const float curve = face.expression == BLOB_SMILING || face.expression == BLOB_SLEEPY ? -1.5f : 0.9f;
         face_arc(-13.0f + look, left_y, 4.5f * eye_width, curve, 0);
@@ -493,7 +500,8 @@ void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds)
         face_arc(-13.0f, left_y + brow, 5.3f, -1.1f, brow_tilt);
         face_arc(13.0f, right_y + brow, 5.0f, -1.1f, -brow_tilt);
     }
-    face_ink = inks[rendered_appearance.tint[BLOB_PART_MOUTH]];
+    const uint32_t mouth_color = inks[rendered_appearance.tint[BLOB_PART_MOUTH]];
+    face_ink = sprite_rgb565(mouth_color >> 16, mouth_color >> 8, mouth_color);
     if (face.mouth) {
         face_oval(0, 47.0f, (face.expression == BLOB_SLEEPY ? 6.4f : 4.5f) * mouth_width, face.mouth);
     } else if (face.expression == BLOB_SMILING) {
@@ -594,7 +602,7 @@ static void arm(int side, float swing, float reach, float wave, float sway, int 
          thumbs[hand_style], GEL);
 }
 
-void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+void blob_model_render_scaled(uint16_t *pixels, int width, blob_pose_t pose, blob_face_t face,
                               const blob_appearance_t *appearance, unsigned scale)
 {
     if (!geometry_ready) {
@@ -611,6 +619,10 @@ void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t fa
         geometry_ready = true;
     }
     frame = pixels;
+    frame_width = width;
+    frame_left = (BLOB_WIDTH - width) / 2;
+    const size_t count = width * BLOB_HEIGHT;
+    frame_alpha = sprite_alpha(pixels, count);
     sprite_scale = scale / (float)BLOB_SCALE_ONE;
     face_pixels.count = 0;
     for (unsigned i = 0; i < BLOB_PART_COUNT; i++) {
@@ -625,8 +637,8 @@ void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t fa
     visor_face = (appearance->metal_parts & (1u << BLOB_PART_BODY)) != 0;
     const unsigned body_style = rendered_appearance.choice[BLOB_PART_BODY];
     shell_rings = visor_face ? robot_shells[body_style] : shells[body_style];
-    memset(pixels, 0, BLOB_WIDTH * BLOB_HEIGHT * sizeof(*pixels));
-    memset(depth_buffer, 0, sizeof(depth_buffer));
+    memset(pixels, 0, count * 3);
+    memset(depth_buffer, 0, count * sizeof(*depth_buffer));
     yaw_cos = cosf(pose.yaw * 0.0174533f);
     yaw_sin = sinf(pose.yaw * 0.0174533f);
     const float roll = pose.bank * 0.0174533f;
@@ -662,8 +674,8 @@ void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t fa
     blob_face_render(face, NULL);
 }
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+void blob_model_render(uint16_t *pixels, blob_pose_t pose, blob_face_t face,
                        const blob_appearance_t *appearance)
 {
-    blob_model_render_scaled(pixels, pose, face, appearance, BLOB_SCALE_ONE);
+    blob_model_render_scaled(pixels, BLOB_WIDTH, pose, face, appearance, BLOB_SCALE_ONE);
 }

@@ -148,7 +148,7 @@ It changes the styles and colors of all six parts, exercises Base, Default, Appl
 
 ## Emulator latency and frame delivery
 
-The pet renderer draws at display scale for sprites at or below 1×. LVGL handles near-edge enlargement so stretched poses keep their margins. The intro updates every 45 ms, a walking pet every 25 ms, and a live rally every 24 ms. The local preview discards snapshots taken during a partial display update.
+The pet renderer draws at display scale for sprites at or below 1×. Moving sprites use native RGB565 with a separate 8-bit alpha plane, which stores each pixel in three bytes and preserves transparency. LVGL handles near-edge enlargement so stretched poses keep their margins. The intro updates every 45 ms, a rolling ball every 24 ms, and a walking or chasing pet every 25 ms. The local preview discards snapshots taken during a partial display update.
 
 From `firmware/`, run `node sim/frame_pacing.mjs "$rom"` to measure changing, completed frames during the splash, a guided walk, and a beach-ball rally. The test prints both virtual and local WebSocket wall-clock measurements. The simulator sends a sample about every 20 emulated milliseconds. The measured rally follows the same scripted inputs and uses normal gameplay randomness.
 

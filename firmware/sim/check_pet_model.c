@@ -1,5 +1,6 @@
 #include "blob_model.h"
 #include "care_objects.h"
+#include "sprite_format.h"
 
 #include <assert.h>
 #include <stdbool.h>
@@ -9,17 +10,25 @@
 
 enum { PIXELS = BLOB_WIDTH * BLOB_HEIGHT, COMPACT_LEFT = (BLOB_WIDTH - BLOB_COMPACT_WIDTH) / 2 };
 
-static uint32_t neutral[PIXELS], sprite[PIXELS], full[PIXELS];
+static uint16_t neutral[SPRITE_WORDS(PIXELS)], sprite[SPRITE_WORDS(PIXELS)], full[SPRITE_WORDS(PIXELS)];
 static const blob_appearance_t classic;
+
+static bool same_contact(int offset)
+{
+    return memcmp(sprite + offset, neutral + offset, (PIXELS - offset) * sizeof(*sprite)) == 0 &&
+           memcmp(sprite_alpha(sprite, PIXELS) + offset, sprite_alpha(neutral, PIXELS) + offset,
+                  PIXELS - offset) == 0;
+}
 
 static void check_dew(void)
 {
-    uint32_t dew[DEW_WIDTH * DEW_HEIGHT];
+    uint16_t dew[SPRITE_WORDS(DEW_WIDTH * DEW_HEIGHT)];
+    const uint8_t *alpha = sprite_alpha(dew, DEW_WIDTH * DEW_HEIGHT);
     int left = DEW_WIDTH, right = -1, top = DEW_HEIGHT, bottom = -1;
     dew_render(dew);
     for (int y = 0; y < DEW_HEIGHT; y++) {
         for (int x = 0; x < DEW_WIDTH; x++) {
-            if (dew[y * DEW_WIDTH + x] >> 24) {
+            if (alpha[y * DEW_WIDTH + x]) {
                 if (x < left) left = x;
                 if (x > right) right = x;
                 if (y < top) top = y;
@@ -72,8 +81,8 @@ static void check_face_at_scale(blob_pose_t pose, blob_face_t face, const blob_a
                                 unsigned scale)
 {
     const blob_face_t blink = {.blink = 8, .look = -3};
-    blob_model_render_scaled(full, pose, face, appearance, scale);
-    blob_model_render_scaled(sprite, pose, (blob_face_t){0}, appearance, scale);
+    blob_model_render_scaled(full, BLOB_WIDTH, pose, face, appearance, scale);
+    blob_model_render_scaled(sprite, BLOB_WIDTH, pose, (blob_face_t){0}, appearance, scale);
     memcpy(neutral, sprite, sizeof(neutral));
     blob_face_render(blink, NULL);
     blob_face_bounds_t bounds;
@@ -81,10 +90,10 @@ static void check_face_at_scale(blob_pose_t pose, blob_face_t face, const blob_a
     assert(memcmp(sprite, full, sizeof(full)) == 0);
     for (int i = 0; i < PIXELS; i++) {
         const int x = i % BLOB_WIDTH;
-        assert((sprite[i] >> 24) == (neutral[i] >> 24));
+        assert(sprite_alpha(sprite, PIXELS)[i] == sprite_alpha(neutral, PIXELS)[i]);
         if (scale <= BLOB_SCALE_ONE && !pose.reach && !pose.wave &&
             (x < COMPACT_LEFT || x >= COMPACT_LEFT + BLOB_COMPACT_WIDTH)) {
-            assert(sprite[i] >> 24 == 0);
+            assert(sprite_alpha(sprite, PIXELS)[i] == 0);
         }
     }
     if (pose.yaw == 0) {
@@ -118,6 +127,21 @@ static void check_display_scale(void)
             blob_pose_t pose = {.yaw = yaw, .bank = 4, .feet = {{-7, 4, 0}, {7, -4, 7}}};
             check_face_at_scale(pose, expression, &classic, scale);
             check_face_at_scale(pose, expression, &metal, scale);
+            blob_face_bounds_t wide_bounds, compact_bounds;
+            blob_face_render(expression, &wide_bounds);
+            blob_model_render_scaled(sprite, BLOB_COMPACT_WIDTH, pose, (blob_face_t){0}, &metal, scale);
+            blob_face_render(expression, &compact_bounds);
+            assert((wide_bounds.x2 < 0 && compact_bounds.x2 < 0) ||
+                   (wide_bounds.x1 - COMPACT_LEFT == compact_bounds.x1 &&
+                    wide_bounds.x2 - COMPACT_LEFT == compact_bounds.x2 &&
+                    wide_bounds.y1 == compact_bounds.y1 && wide_bounds.y2 == compact_bounds.y2));
+            for (int y = 0; y < BLOB_HEIGHT; y++) {
+                const int compact = y * BLOB_COMPACT_WIDTH;
+                const int wide = y * BLOB_WIDTH + COMPACT_LEFT;
+                assert(memcmp(sprite + compact, full + wide, BLOB_COMPACT_WIDTH * sizeof(*sprite)) == 0);
+                assert(memcmp(sprite_alpha(sprite, BLOB_COMPACT_WIDTH * BLOB_HEIGHT) + compact,
+                              sprite_alpha(full, PIXELS) + wide, BLOB_COMPACT_WIDTH) == 0);
+            }
             pose.squash = -4;
             pose.wave = 10;
             check_face_at_scale(pose, expression, &classic, scale);
@@ -126,12 +150,28 @@ static void check_display_scale(void)
             int x, y, scaled_x, scaled_y;
             blob_model_render(sprite, pose, expression, &metal);
             blob_scoop_center(pose.scoop, &x, &y);
-            blob_model_render_scaled(sprite, pose, expression, &metal, scale);
+            blob_model_render_scaled(sprite, BLOB_WIDTH, pose, expression, &metal, scale);
             blob_scoop_center(pose.scoop, &scaled_x, &scaled_y);
             assert(abs(scaled_x - x * (int)scale / BLOB_SCALE_ONE) <= 2);
             assert(abs(scaled_y - y * (int)scale / BLOB_SCALE_ONE) <= 2);
         }
     }
+}
+
+static void check_zoom_edges(void)
+{
+    enum { WIDTH = 5, HEIGHT = 5, COUNT = WIDTH * HEIGHT };
+    uint16_t pixels[SPRITE_WORDS(COUNT)] = {[6] = 0x4210, [8] = 0x07ff};
+    uint8_t *alpha = sprite_alpha(pixels, COUNT);
+    alpha[6] = 96;
+    alpha[8] = 255;
+    uint8_t opacity[COUNT];
+    memcpy(opacity, alpha, COUNT);
+    sprite_pad_edges(pixels, WIDTH, HEIGHT);
+    assert(memcmp(alpha, opacity, COUNT) == 0);
+    assert(pixels[6] == 0x4210 && pixels[8] == 0x07ff);
+    assert(pixels[7] == 0x07ff && pixels[11] == 0x4210 && pixels[13] == 0x07ff);
+    assert(pixels[12] == 0 && pixels[16] == 0);
 }
 
 static void check_resting_shell(void)
@@ -142,7 +182,7 @@ static void check_resting_shell(void)
         // The cheek pixels well inside the shell must cover the enclosure behind it.
         for (int y = 44; y < 87; y++) {
             for (int x = BLOB_WIDTH / 2 - 27; x <= BLOB_WIDTH / 2 + 27; x++) {
-                assert(sprite[y * BLOB_WIDTH + x] >> 24);
+                assert(sprite_alpha(sprite, PIXELS)[y * BLOB_WIDTH + x]);
             }
         }
     }
@@ -174,7 +214,7 @@ static void check_appearance(void)
             for (unsigned style = 1; style < blob_parts[BLOB_PART_FEET].count; style++) {
                 const blob_appearance_t feet = {.choice[BLOB_PART_FEET] = style};
                 blob_model_render(sprite, stance, smile, &feet);
-                assert(memcmp(sprite + contact, neutral + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
+                assert(same_contact(contact));
             }
         }
     }
@@ -249,9 +289,7 @@ static void check_finishes(void)
         const blob_appearance_t hybrid = {.metal_parts = 1u << part};
         blob_model_render(sprite, pose, smile, &hybrid);
         assert(memcmp(sprite, neutral, sizeof(neutral)) != 0);
-        assert(memcmp(sprite + (BLOB_FEET_Y - 1) * BLOB_WIDTH, neutral + (BLOB_FEET_Y - 1) * BLOB_WIDTH,
-                      (BLOB_HEIGHT - BLOB_FEET_Y + 1) * BLOB_WIDTH * sizeof(*sprite)) == 0 ||
-               part == BLOB_PART_FEET);
+        assert(same_contact((BLOB_FEET_Y - 1) * BLOB_WIDTH) || part == BLOB_PART_FEET);
     }
     blob_model_render(sprite, pose, smile, &classic);
     assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
@@ -270,8 +308,8 @@ static void check_finishes(void)
         blob_model_render(sprite, (blob_pose_t){0}, anxious, &robot);
         unsigned brow_pixels = 0;
         for (int i = 0; i < 30 * BLOB_WIDTH; i++) {
-            if ((sprite[i] & 0xFFFFFF) == 0xB9F9FF && neutral[i] != sprite[i]) {
-                assert(((neutral[i] >> 16) & 255) < 80);
+            if (sprite[i] == sprite_rgb565(0xB9, 0xF9, 0xFF) && neutral[i] != sprite[i]) {
+                assert((neutral[i] >> 11) < 10);
                 brow_pixels++;
             }
         }
@@ -344,7 +382,7 @@ int main(void)
     blob_pose_t leaning = stance;
     leaning.bank = 5;
     blob_model_render(sprite, leaning, (blob_face_t){0}, &classic);
-    assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
+    assert(same_contact(contact));
 
     int x, low, high;
     leaning.bank = 0;
@@ -357,12 +395,13 @@ int main(void)
     blob_model_render(sprite, leaning, (blob_face_t){0}, &classic);
     blob_scoop_center(leaning.scoop, &x, &high);
     assert(x == 0 && high < low - 20);
-    assert(memcmp(neutral + contact, sprite + contact, (PIXELS - contact) * sizeof(*sprite)) == 0);
+    assert(same_contact(contact));
     check_resting_shell();
     check_appearance();
     check_part_tints();
     check_finishes();
     check_display_scale();
+    check_zoom_edges();
     check_dew();
     check_bounces();
 

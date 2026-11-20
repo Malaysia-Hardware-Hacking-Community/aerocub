@@ -85,10 +85,10 @@ typedef struct {
     blob_step_t feet[2];
 } blob_pose_t;
 
-void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+void blob_model_render(uint16_t *pixels, blob_pose_t pose, blob_face_t face,
                        const blob_appearance_t *appearance);
-// Project at or below BLOB_SCALE_ONE while keeping the feet pivot in place.
-void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+// Project into a full or compact RGB565A8 raster at or below BLOB_SCALE_ONE.
+void blob_model_render_scaled(uint16_t *pixels, int width, blob_pose_t pose, blob_face_t face,
                               const blob_appearance_t *appearance, unsigned scale);
 // Update the latest body buffer and optionally report the sprite pixels to refresh.
 void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds);
