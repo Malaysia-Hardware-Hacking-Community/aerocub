@@ -16,18 +16,18 @@ cd "$(dirname "$0")/.."
 build=build/sim
 port=8773
 relay=
+profile=$(python3 sim/saved_profile.py "$build" Lagoon)
 cat >"$build/voice-input.txt" <<'EOF'
-0 waituart0 7 aerocub_io: voice: relay connected
-0 press boot 180
-0 waituart0 3 aerocub: enclosure: Lagoon
+0 waituart0 6 aerocub: ready:
+0 waituart0 4 aerocub_io: voice: relay connected
 0 press ai 2300
 4.9 uart0 ?
 EOF
 esp32sim-s31 --board mosaico --boot rom --rom "$rom" \
     --bootloader "$build/bootloader/bootloader.bin" \
     --ptable "$build/partition_table/partition-table.bin" \
-    --app "$build/aerocub.bin" --console uart0 --no-dump \
-    --web "$port" --web-dir "$build" --max-seconds 8 \
+    --app "$build/aerocub.bin" --flash-at "$profile" --console uart0 --no-dump \
+    --web "$port" --web-dir "$build" --max-seconds 11 \
     --script "$build/voice-input.txt" --mic-wav sim/where-are-you.wav \
     --tft-png "$build/voice-screen.png" >"$build/voice.log" 2>&1 &
 emulator=$!

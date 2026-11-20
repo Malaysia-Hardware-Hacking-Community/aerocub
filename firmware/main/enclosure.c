@@ -3,6 +3,7 @@
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
 #include "esp_log.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 
 extern const uint8_t meadow_start[] asm("_binary_meadow_jpg_start");
 extern const uint8_t meadow_end[] asm("_binary_meadow_jpg_end");
@@ -40,6 +41,7 @@ static const struct {
     {lagoon_start, lagoon_end},
     {glasshouse_start, glasshouse_end},
 };
+static lv_image_dsc_t images[ENCLOSURE_COUNT];
 
 lv_point_t enclosure_ground(const enclosure_t *enclosure, lv_point_t point)
 {
@@ -56,7 +58,6 @@ lv_point_t enclosure_ground(const enclosure_t *enclosure, lv_point_t point)
 
 const lv_image_dsc_t *enclosure_image(unsigned index)
 {
-    static lv_image_dsc_t images[ENCLOSURE_COUNT];
     if (index >= ENCLOSURE_COUNT) {
         return NULL;
     }
@@ -100,4 +101,15 @@ const lv_image_dsc_t *enclosure_image(unsigned index)
         .data = io.outbuf,
     };
     return &images[index];
+}
+
+void enclosure_release_previews(unsigned keep)
+{
+    for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
+        if (i != keep && images[i].data) {
+            lv_image_cache_drop(&images[i]);
+            heap_caps_free((void *)images[i].data);
+            images[i].data = NULL;
+        }
+    }
 }

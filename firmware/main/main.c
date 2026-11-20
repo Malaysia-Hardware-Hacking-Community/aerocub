@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,15 +16,17 @@
 #include "enclosure.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lvgl.h"
+#include "pet_profile.h"
+#include "render_math.h"
 #if AEROCUB_PET_LINK
 #include "pet_link.h"
 #endif
 
 #if CONFIG_AEROCUB_SIMULATOR
 #include "esp_heap_caps.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 static bool simulator_frame_open;
 
@@ -58,7 +61,8 @@ static void simulator_refresh_done(lv_event_t *event)
 
 static const char *TAG = "aerocub";
 static bool console_ready;
-static lv_timer_t *motion_timer;
+static lv_timer_t *motion_timer, *refresh_timer;
+static uint32_t motion_period;
 
 enum {
     SHADOW_W = 68,
@@ -75,7 +79,8 @@ enum {
     BALL_CONTACT_MS = 100,
     BALL_FLOOR = BEACH_BALL_SIZE - 1,
     MOTION_MS = 33,
-    PLAY_MOTION_MS = 25,
+    WALK_MOTION_MS = 25,
+    PLAY_MOTION_MS = 24,
     DEW_REACH_MS = 150,
     DEW_GRASP_MS = 380,
     DEW_SIP_MS = 640,
@@ -84,6 +89,12 @@ enum {
     WASH_BUBBLES = 3,
     DISPLAY_REFRESH_MS = 12,
     TOUCH_POLL_MS = 8,
+    SPLASH_MS = 3200,
+    SPLASH_FRAME_MS = 45,
+    SPLASH_ORB = 124,
+    SPLASH_LARGE = 40,
+    SPLASH_MEDIUM = 32,
+    SPLASH_SMALL = 24,
     THOUGHT_MS = 2800,
     VOICE_THOUGHT_MS = 5500,
     EDITOR_PALETTE_SIZE = BLOB_COLOR_COUNT + 1,
@@ -106,6 +117,9 @@ typedef enum {
 
 // LVGL requires a full final stride after the cropped image's starting offset.
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t blob_pixels[BLOB_WIDTH * BLOB_HEIGHT + COMPACT_BLOB_OFFSET];
+_Static_assert(SPLASH_ORB * SPLASH_ORB + SPLASH_LARGE * SPLASH_LARGE +
+               2 * SPLASH_MEDIUM * SPLASH_MEDIUM + SPLASH_SMALL * SPLASH_SMALL <= BLOB_WIDTH * BLOB_HEIGHT,
+               "Splash reuses the pet raster");
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t ball_pixels[BEACH_BALL_SIZE * BEACH_BALL_SIZE];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint32_t dew_pixels[DEW_WIDTH * DEW_HEIGHT];
 static _Alignas(LV_DRAW_BUF_ALIGN) uint8_t shadow_pixels[SHADOW_W * SHADOW_H];
@@ -156,19 +170,46 @@ static const lv_image_dsc_t dew_image = {
 
 static struct {
     lv_obj_t *scene;
-    lv_obj_t *tabs[ENCLOSURE_COUNT];
     unsigned index;
 } habitat;
 
-static blob_appearance_t appearance;
+typedef enum { SETUP_SPLASH, SETUP_KIND, SETUP_APPEARANCE, SETUP_NAME, SETUP_HOME, SETUP_DONE } setup_page_t;
+enum { SAVE_IDLE, SAVE_WRITING, SAVE_OK, SAVE_FAILED };
+enum { SPLASH_HERO = 4 };
+static const struct {
+    int pond_x, pond_y, sky_x, sky_y, size, start, duration;
+} splash_bubbles[] = {
+    {29, 358, 91, 112, SPLASH_MEDIUM, 250, 2580},
+    {105, 351, 363, 104, SPLASH_LARGE, 570, 2520},
+    {47, 384, 63, 214, SPLASH_MEDIUM, 870, 2190},
+    {127, 384, 398, 208, SPLASH_SMALL, 730, 2390},
+    [SPLASH_HERO] = {75, 300, 178, 127, SPLASH_ORB, 300, 2080},
+};
 static struct {
-    lv_obj_t *panel, *preview, *style_button, *color_button;
+    lv_obj_t *screen, *field, *next, *back, *preview, *error;
+    lv_obj_t *homes[ENCLOSURE_COUNT];
+    lv_obj_t *bubbles[sizeof(splash_bubbles) / sizeof(splash_bubbles[0])];
+    lv_image_dsc_t bubble_images[sizeof(splash_bubbles) / sizeof(splash_bubbles[0])];
+    lv_obj_t *splash_logo, *splash_glint;
+    const lv_image_dsc_t *splash_backdrop;
+    pet_profile_t profile;
+    atomic_int save;
+    setup_page_t page;
+    uint32_t splash_start;
+    bool returning, splash_refracted;
+} setup;
+
+static blob_appearance_t appearance;
+typedef enum { EDIT_STYLE, EDIT_COLOR, EDIT_FINISH } editor_mode_t;
+static struct {
+    lv_obj_t *panel, *preview, *style_button, *color_button, *finish_button;
     lv_obj_t *parts[BLOB_PART_COUNT];
     lv_obj_t *options[EDITOR_PALETTE_SIZE];
     blob_appearance_t draft;
     blob_part_t part;
     int yaw, drag_x;
-    bool pose_pending, editing_color;
+    editor_mode_t mode;
+    bool pose_pending;
 } editor;
 
 static struct {
@@ -193,6 +234,7 @@ static struct {
     lv_obj_t *shadow;
     lv_obj_t *bubble;
     lv_obj_t *bubble_tail;
+    lv_obj_t *name_tag;
     lv_point_t position, origin, target, last_tap;
     blob_pose_t pose;
     blob_face_t face;
@@ -354,19 +396,23 @@ static void answer_voice(char intent, uint32_t now)
 
 static void draw_pet(blob_pose_t pose, blob_face_t face)
 {
+    const int scale = scale_at(pet.position.y);
+    // Keep the near-edge enlargement outside the raster so a stretched head still fits.
+    const int zoom = LV_MAX(scale, LV_SCALE_NONE);
+    const int raster_scale = LV_MIN(scale, LV_SCALE_NONE);
     const lv_image_dsc_t *sprite = pose.reach || pose.wave ? &blob_image : &compact_blob_image;
     if (lv_image_get_src(pet.image) != sprite) {
         lv_image_set_src(pet.image, sprite);
         lv_image_set_pivot(pet.image, sprite->header.w / 2, BLOB_FEET_Y);
     }
-    pet.scale = scale_at(pet.position.y);
-    lv_image_set_scale(pet.shadow, pet.scale);
+    lv_image_set_scale(pet.shadow, scale);
     lv_obj_set_pos(pet.shadow, pet.position.x - SHADOW_W / 2 + 2,
                    pet.position.y - SHADOW_H / 2);
     lv_obj_set_pos(pet.image, pet.position.x - sprite->header.w / 2, pet.position.y - BLOB_FEET_Y);
-    lv_image_set_scale(pet.image, pet.scale);
-    if (!pet.pose_drawn || memcmp(&pet.pose, &pose, sizeof(pose)) != 0) {
-        blob_model_render(blob_pixels, pose, face, &appearance);
+    lv_image_set_scale(pet.image, zoom);
+    if (!pet.pose_drawn || raster_scale != LV_MIN(pet.scale, LV_SCALE_NONE) ||
+        memcmp(&pet.pose, &pose, sizeof(pose)) != 0) {
+        blob_model_render_scaled(blob_pixels, pose, face, &appearance, raster_scale);
         lv_obj_invalidate(pet.image);
         pet.pose_drawn = true;
         pet.pose = pose;
@@ -375,18 +421,29 @@ static void draw_pet(blob_pose_t pose, blob_face_t face)
         blob_face_bounds_t bounds;
         blob_face_render(face, &bounds);
         if (bounds.x2 >= 0) {
-            // Convert from sprite coordinates around the feet pivot, padding for filtering.
+            const int pad = zoom == LV_SCALE_NONE ? 0 : 2;
             const lv_area_t update = {
-                .x1 = pet.position.x + (bounds.x1 - BLOB_WIDTH / 2) * pet.scale / LV_SCALE_NONE - 2,
-                .y1 = pet.position.y + (bounds.y1 - BLOB_FEET_Y) * pet.scale / LV_SCALE_NONE - 2,
-                .x2 = pet.position.x + (bounds.x2 - BLOB_WIDTH / 2) * pet.scale / LV_SCALE_NONE + 2,
-                .y2 = pet.position.y + (bounds.y2 - BLOB_FEET_Y) * pet.scale / LV_SCALE_NONE + 2,
+                .x1 = pet.position.x + (bounds.x1 - BLOB_WIDTH / 2) * zoom / LV_SCALE_NONE - pad,
+                .y1 = pet.position.y + (bounds.y1 - BLOB_FEET_Y) * zoom / LV_SCALE_NONE - pad,
+                .x2 = pet.position.x + (bounds.x2 - BLOB_WIDTH / 2) * zoom / LV_SCALE_NONE + pad,
+                .y2 = pet.position.y + (bounds.y2 - BLOB_FEET_Y) * zoom / LV_SCALE_NONE + pad,
             };
             lv_obj_invalidate_area(pet.image, &update);
         }
         pet.face = face;
     }
+    pet.scale = scale;
 
+    const int settle = pose.sit * pose.sit * (3 * BLOB_SIT_MAX - 2 * pose.sit);
+    const int model_height = 95 - BLOB_SIT_DROP * settle / (BLOB_SIT_MAX * BLOB_SIT_MAX * BLOB_SIT_MAX);
+    const int head = pet.position.y - model_height * pet.scale / LV_SCALE_NONE;
+    const bool walking = pet.travel_ms && !pose.sit;
+    lv_obj_set_flag(pet.name_tag, LV_OBJ_FLAG_HIDDEN, !walking);
+    if (walking) {
+        const int width = lv_obj_get_width(pet.name_tag);
+        lv_obj_set_pos(pet.name_tag, LV_CLAMP(6, pet.position.x - width / 2, ENCLOSURE_PIXELS - width - 6),
+                       head - 30);
+    }
     if (lv_obj_has_flag(pet.bubble, LV_OBJ_FLAG_HIDDEN)) {
         return;
     }
@@ -397,9 +454,7 @@ static void draw_pet(blob_pose_t pose, blob_face_t face)
     }
     const int height = lv_obj_get_height(pet.bubble);
     const int width = lv_obj_get_width(pet.bubble);
-    const int settle = pose.sit * pose.sit * (3 * BLOB_SIT_MAX - 2 * pose.sit);
-    const int model_height = 95 - BLOB_SIT_DROP * settle / (BLOB_SIT_MAX * BLOB_SIT_MAX * BLOB_SIT_MAX);
-    const int top = pet.position.y - model_height * pet.scale / LV_SCALE_NONE - height - 12;
+    const int top = head - height - (walking ? 37 : 12);
     lv_obj_set_pos(pet.bubble, LV_CLAMP(18, pet.position.x - width / 2, ENCLOSURE_PIXELS - width - 18), top);
     lv_obj_set_pos(pet.bubble_tail, pet.position.x - 4, top + height - 5);
 }
@@ -441,10 +496,11 @@ static void draw_ball(care_bounce_t motion)
                    play.position.y - BALL_FLOOR - lift);
     lv_image_set_scale_x(play.image, scale * (100 + motion.squash / 2) / 100);
     lv_image_set_scale_y(play.image, scale * (100 - motion.squash) / 100);
-    if (play.drawn_spin != play.spin) {
-        beach_ball_render(ball_pixels, play.spin);
+    const int angle = play.spin / LV_SCALE_NONE;
+    if (play.drawn_spin != angle) {
+        beach_ball_render(ball_pixels, angle);
         lv_obj_invalidate(play.image);
-        play.drawn_spin = play.spin;
+        play.drawn_spin = angle;
     }
 }
 
@@ -463,7 +519,6 @@ static void roll_ball(lv_point_t target, ball_phase_t phase, uint32_t now)
     play.roll_ms = 240 + 3 * distance;
     play.phase = phase;
     if (phase == BALL_OUTBOUND) {
-        lv_timer_set_period(motion_timer, PLAY_MOTION_MS);
         lv_timer_ready(motion_timer);
     }
 }
@@ -502,7 +557,8 @@ static void advance_ball(uint32_t now)
     const int dy = abs(next.y - play.position.y);
     const int travelled = LV_MAX(dx, dy) + LV_MIN(dx, dy) / 2;
     const int direction = play.target.x >= play.from.x ? 1 : -1;
-    play.spin = (play.spin + direction * travelled * 57 / LV_MAX(1, play.radius)) % 360;
+    play.spin = (play.spin + direction * travelled * 57 * LV_SCALE_NONE / LV_MAX(1, play.radius)) %
+                (360 * LV_SCALE_NONE);
     play.position = next;
     draw_ball(beach_ball_motion(elapsed, play.roll_ms, play.bounce_peak));
     if (elapsed < play.roll_ms) {
@@ -510,7 +566,6 @@ static void advance_ball(uint32_t now)
     }
     if (play.phase == BALL_RETURNING) {
         play.phase = BALL_READY;
-        lv_timer_set_period(motion_timer, MOTION_MS);
         ESP_LOGI(TAG, "play: ball ready %d,%d", (int)play.position.x, (int)play.position.y);
         show_thought("Your turn! Tap the ball.", now);
     } else {
@@ -527,7 +582,6 @@ static void end_care(void)
         return;
     }
     if (care.action == CARE_PLAY) {
-        lv_timer_set_period(motion_timer, MOTION_MS);
         pet.travel_ms = 0;
         pet.phase_start = lv_tick_get();
         pet.pause_ms = 600;
@@ -695,8 +749,6 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
                    fade / (6 * LV_TRIGO_SIN_MAX);
 }
 
-static bool select_enclosure(unsigned index);
-
 static int care_progress(int age, int duration)
 {
     const int t = LV_CLAMP(0, age, duration) * PROGRESS_MAX / duration;
@@ -725,9 +777,10 @@ static void draw_dew(int scoop, uint32_t now)
     if (scoop) {
         int palm_x, palm_y;
         blob_scoop_center(scoop, &palm_x, &palm_y);
+        const int zoom = LV_MAX(pet.scale, LV_SCALE_NONE);
         const int grip = care_progress(age - (DEW_GRASP_MS - 90), 90);
-        x += (pet.position.x + palm_x * pet.scale / LV_SCALE_NONE - x) * grip / PROGRESS_MAX;
-        y += (pet.position.y + palm_y * pet.scale / LV_SCALE_NONE - y) * grip / PROGRESS_MAX;
+        x += (pet.position.x + palm_x * zoom / LV_SCALE_NONE - x) * grip / PROGRESS_MAX;
+        y += (pet.position.y + palm_y * zoom / LV_SCALE_NONE - y) * grip / PROGRESS_MAX;
         const int sip = care_progress(age - DEW_SIP_MS, DEW_FINISH_MS - DEW_SIP_MS);
         const int lift = LV_MAX(0, scoop - BLOB_SCOOP_STEPS);
         const int jiggle = dew_jiggle(age - DEW_GRASP_MS + 80, -31) + dew_jiggle(age - DEW_SIP_MS, 23);
@@ -980,7 +1033,6 @@ static void close_customize(bool apply);
 
 static void wander(lv_timer_t *timer)
 {
-    (void)timer;
     const uint32_t now = lv_tick_get();
     const unsigned buttons = board_io_take_presses();
     if (buttons & BOARD_BOOT_PRESSED) {
@@ -988,7 +1040,6 @@ static void wander(lv_timer_t *timer)
         if (editor.panel) {
             close_customize(false);
         }
-        select_enclosure((habitat.index + 1) % ENCLOSURE_COUNT);
     }
     if (buttons & BOARD_AI_PRESSED) {
         ESP_LOGI(TAG, "button: AI");
@@ -1105,6 +1156,13 @@ static void wander(lv_timer_t *timer)
     const int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
     pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
     const blob_face_t face = expression_at(expression, now, direct_gaze);
+    const bool rally = care.action == CARE_PLAY && play.phase != BALL_READY;
+    const uint32_t period = rally ? PLAY_MOTION_MS :
+                            pet.travel_ms && !pose.sit ? WALK_MOTION_MS : MOTION_MS;
+    if (period != motion_period) {
+        motion_period = period;
+        lv_timer_set_period(timer, period);
+    }
     if (editor.panel) {
         // The editor uses the same raster buffer while the enclosure continues to run.
         pet.pose = pose;
@@ -1112,6 +1170,7 @@ static void wander(lv_timer_t *timer)
         pet.scale = scale_at(pet.position.y);
         if (editor.pose_pending) {
             draw_customize_preview();
+            lv_timer_ready(refresh_timer);
         }
         return;
     }
@@ -1177,12 +1236,14 @@ static void habitat_tapped(lv_event_t *event)
     if (care.action != CARE_NONE) {
         return;
     }
-    const int x = (point.x - pet.position.x) * LV_SCALE_NONE / pet.scale + BLOB_WIDTH / 2;
-    const int y = (point.y - pet.position.y) * LV_SCALE_NONE / pet.scale + BLOB_FEET_Y;
+    const int zoom = LV_MAX(pet.scale, LV_SCALE_NONE);
+    const int x = (point.x - pet.position.x) * LV_SCALE_NONE / zoom + BLOB_WIDTH / 2;
+    const int y = (point.y - pet.position.y) * LV_SCALE_NONE / zoom + BLOB_FEET_Y;
     if (x >= 0 && x < BLOB_WIDTH && y >= 0 && y < BLOB_HEIGHT &&
         (blob_pixels[y * BLOB_WIDTH + x] >> 24) != 0) {
         pet.tapped = false;
         pet_tapped();
+        lv_timer_ready(motion_timer);
         return;
     }
     const lv_point_t floor = enclosure_ground(current_enclosure(), point);
@@ -1197,26 +1258,16 @@ static void habitat_tapped(lv_event_t *event)
     pet.tap_at = now;
     pet.tapped = !dash;
     set_destination(point, dash ? "dash" : "guided", dash, false);
+    lv_timer_ready(motion_timer);
 }
 
-static bool select_enclosure(unsigned index)
+static void start_enclosure(unsigned index, const lv_image_dsc_t *image)
 {
-    const lv_image_dsc_t *image = enclosure_image(index);
-    if (!image) {
-        show_thought("I couldn't open that enclosure.", lv_tick_get());
-        return false;
-    }
     habitat.index = index;
     lv_image_set_src(habitat.scene, image);
     const enclosure_t *place = current_enclosure();
     lv_obj_set_style_image_recolor(pet.shadow, lv_color_hex(place->ground_shadow), 0);
     lv_obj_set_style_image_recolor(care.prop_shadow, lv_color_hex(place->ground_shadow), 0);
-    for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
-        lv_obj_set_state(habitat.tabs[i], LV_STATE_CHECKED, i == index);
-        lv_obj_set_style_text_color(lv_obj_get_child(habitat.tabs[i], 0),
-                                    lv_color_hex(i == index ? 0xF1FFFF : 0x153B45), 0);
-    }
-    end_care();
     pet.position = place->spawn;
     pet.phase_start = lv_tick_get();
     pet.pause_ms = 1900;
@@ -1232,15 +1283,6 @@ static bool select_enclosure(unsigned index)
     lv_obj_add_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
     draw_pet((blob_pose_t){0}, (blob_face_t){0});
     ESP_LOGI(TAG, "enclosure: %s", place->name);
-    return true;
-}
-
-static void tab_tapped(lv_event_t *event)
-{
-    const unsigned index = (unsigned)(uintptr_t)lv_event_get_user_data(event);
-    if (index != habitat.index) {
-        select_enclosure(index);
-    }
 }
 
 static lv_obj_t *make_ground_shadow(lv_obj_t *screen)
@@ -1319,40 +1361,10 @@ static void make_bubble(lv_obj_t *screen)
     lv_obj_add_flag(pet.bubble_tail, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void make_controls(lv_obj_t *screen)
-{
-    lv_display_t *display = lv_obj_get_display(screen);
-    const int width = lv_display_get_horizontal_resolution(display) * 76 / 100;
-    const int height = lv_display_get_vertical_resolution(display);
-    const int inset = height / 10;
-    const int available = width - 16;
-    const lv_font_t *font = width >= 330 ? &lv_font_montserrat_18 : &lv_font_montserrat_14;
-    lv_obj_t *tray = lv_obj_create(screen);
-    aqua_glass(tray, lv_color_hex(0x6AB6C3), lv_color_hex(0x226377), 25);
-    lv_obj_set_size(tray, width, 50);
-    lv_obj_align(tray, LV_ALIGN_BOTTOM_MID, 0, -inset);
-    lv_obj_set_style_pad_all(tray, 4, 0);
-    lv_obj_set_flex_flow(tray, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(tray, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
-        lv_obj_t *tab = lv_button_create(tray);
-        aqua_glass(tab, lv_color_hex(0xF2FFFF), lv_color_hex(0x98DBE6), LV_RADIUS_CIRCLE);
-        lv_obj_set_size(tab, available * (i + 1 == ENCLOSURE_COUNT ? 40 : 30) / 100, 42);
-        lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(tab, lv_color_hex(0x217A92), LV_STATE_CHECKED);
-        lv_obj_set_style_bg_grad_color(tab, lv_color_hex(0x084D64), LV_STATE_CHECKED);
-        lv_obj_set_style_border_width(tab, 2, LV_STATE_PRESSED);
-        lv_obj_t *caption = label(tab, enclosures[i].name, 0x153B45);
-        lv_obj_set_style_text_font(caption, font, 0);
-        lv_obj_center(caption);
-        lv_obj_add_event_cb(tab, tab_tapped, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        habitat.tabs[i] = tab;
-    }
-}
-
 enum { EDITOR_MARGIN = 24, EDITOR_WIDTH = ENCLOSURE_PIXELS - 2 * EDITOR_MARGIN, EDITOR_GAP = 8 };
 
 static lv_obj_t *care_button(lv_obj_t *parent, const char *text, int width);
+static void show_setup(setup_page_t page);
 
 static lv_obj_t *editor_button(lv_obj_t *parent, const char *text, int width)
 {
@@ -1372,22 +1384,28 @@ static void draw_customize_preview(void)
     editor.pose_pending = false;
 }
 
-static bool customizing_part_color(void)
-{
-    return editor.part != BLOB_PART_COLOR && editor.editing_color;
-}
-
 static void show_customize_options(void)
 {
     const blob_part_options_t *part = &blob_parts[editor.part];
     const bool base = editor.part == BLOB_PART_COLOR;
-    const bool tint = customizing_part_color();
-    const unsigned count = tint ? EDITOR_PALETTE_SIZE : part->count;
-    const unsigned selected = tint ? editor.draft.tint[editor.part] : editor.draft.choice[editor.part];
+    const unsigned mask = 1u << editor.part;
+    const bool can_finish = editor.finish_button && (mask & BLOB_METAL_MASK);
+    if ((base || !can_finish) && editor.mode == EDIT_FINISH) {
+        editor.mode = EDIT_STYLE;
+    }
+    const bool tint = !base && editor.mode == EDIT_COLOR;
+    const bool finish = editor.mode == EDIT_FINISH;
+    const unsigned count = finish ? 2 : tint ? EDITOR_PALETTE_SIZE : part->count;
+    const unsigned selected = finish ? (editor.draft.metal_parts & mask) != 0 :
+                              tint ? editor.draft.tint[editor.part] : editor.draft.choice[editor.part];
     const int width = (EDITOR_WIDTH - (count - 1) * EDITOR_GAP) / count;
     lv_obj_set_state(editor.style_button, LV_STATE_DISABLED, base);
-    lv_obj_set_state(editor.style_button, LV_STATE_CHECKED, !base && !tint);
+    lv_obj_set_state(editor.style_button, LV_STATE_CHECKED, !base && !tint && !finish);
     lv_obj_set_state(editor.color_button, LV_STATE_CHECKED, base || tint);
+    if (editor.finish_button) {
+        lv_obj_set_state(editor.finish_button, LV_STATE_DISABLED, !can_finish);
+        lv_obj_set_state(editor.finish_button, LV_STATE_CHECKED, finish);
+    }
     for (unsigned i = 0; i < BLOB_PART_COUNT; i++) {
         lv_obj_set_state(editor.parts[i], LV_STATE_CHECKED, i == editor.part);
     }
@@ -1401,7 +1419,10 @@ static void show_customize_options(void)
         lv_obj_set_pos(button, EDITOR_MARGIN + i * (width + EDITOR_GAP), 418);
         uint32_t swatch = 0xA7DBE9;
         const char *name;
-        if (tint) {
+        if (finish) {
+            name = i ? "Metal" : "Organic";
+            swatch = i ? 0xABC0CE : 0x87DDBE;
+        } else if (tint) {
             name = "Default";
             if (i) {
                 swatch = blob_swatches[i - 1];
@@ -1432,20 +1453,22 @@ static void choose_customize_part(lv_event_t *event)
 static void choose_customize_option(lv_event_t *event)
 {
     const unsigned option = (uintptr_t)lv_event_get_user_data(event);
-    const bool tint = customizing_part_color();
-    const unsigned count = tint ? EDITOR_PALETTE_SIZE : blob_parts[editor.part].count;
-    uint8_t *value = tint ? &editor.draft.tint[editor.part] : &editor.draft.choice[editor.part];
-    if (option < count && option != *value) {
+    if (editor.mode == EDIT_FINISH) {
+        const unsigned mask = 1u << editor.part;
+        editor.draft.metal_parts = (editor.draft.metal_parts & ~mask) | (option ? mask : 0);
+    } else {
+        const bool tint = editor.part != BLOB_PART_COLOR && editor.mode == EDIT_COLOR;
+        uint8_t *value = tint ? &editor.draft.tint[editor.part] : &editor.draft.choice[editor.part];
         *value = option;
-        show_customize_options();
-        draw_customize_preview();
     }
+    show_customize_options();
+    draw_customize_preview();
 }
 
 static void choose_customize_mode(lv_event_t *event)
 {
     if (editor.part != BLOB_PART_COLOR) {
-        editor.editing_color = (uintptr_t)lv_event_get_user_data(event) != 0;
+        editor.mode = (editor_mode_t)(uintptr_t)lv_event_get_user_data(event);
         show_customize_options();
     }
 }
@@ -1503,17 +1526,21 @@ static void close_customize(bool apply)
 
 static void click_customize_done(lv_event_t *event)
 {
-    close_customize((uintptr_t)lv_event_get_user_data(event) != 0);
+    const bool apply = lv_event_get_user_data(event) != NULL;
+    if (setup.page == SETUP_APPEARANCE) {
+        setup.profile.appearance = editor.draft;
+        show_setup(apply ? SETUP_NAME : SETUP_KIND);
+    } else {
+        close_customize(apply);
+    }
 }
 
-static void open_customize(lv_event_t *event)
+static void build_customize(lv_obj_t *screen, bool creating)
 {
-    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
-    editor.draft = appearance;
+    editor.draft = creating ? setup.profile.appearance : appearance;
     editor.part = BLOB_PART_COLOR;
-    editor.editing_color = false;
+    editor.mode = EDIT_STYLE;
     editor.yaw = 12;
-    lv_obj_t *screen = lv_obj_get_screen(lv_event_get_target_obj(event));
     lv_obj_t *panel = lv_obj_create(screen);
     editor.panel = panel;
     shape(panel, 0xDFF9FC, LV_OPA_COVER, 0);
@@ -1522,13 +1549,13 @@ static void open_customize(lv_event_t *event)
     lv_obj_set_size(panel, lv_pct(100), lv_pct(100));
     lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *title = label(panel, "Customize", 0x153B45);
+    lv_obj_t *title = label(panel, creating ? "Appearance" : "Customize", 0x153B45);
     lv_obj_set_style_text_letter_space(title, 1, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 30);
-    lv_obj_t *cancel = editor_button(panel, "Cancel", 92);
+    lv_obj_t *cancel = editor_button(panel, creating ? "Back" : "Cancel", 92);
     lv_obj_set_pos(cancel, EDITOR_MARGIN, 18);
     lv_obj_add_event_cb(cancel, click_customize_done, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *apply = editor_button(panel, "Apply", 92);
+    lv_obj_t *apply = editor_button(panel, creating ? "Next" : "Apply", 92);
     lv_obj_set_pos(apply, ENCLOSURE_PIXELS - EDITOR_MARGIN - 92, 18);
     lv_obj_set_style_bg_grad_color(apply, lv_color_hex(0x81DDBE), 0);
     lv_obj_add_event_cb(apply, click_customize_done, LV_EVENT_CLICKED, (void *)1);
@@ -1568,14 +1595,22 @@ static void open_customize(lv_event_t *event)
         lv_obj_add_event_cb(button, choose_customize_part, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
         editor.parts[i] = button;
     }
-    const int mode_width = (EDITOR_WIDTH - EDITOR_GAP) / 2;
+    const bool hybrid = setup.profile.kind == PET_HYBRID;
+    const int mode_width = hybrid ? (EDITOR_WIDTH - 2 * EDITOR_GAP) / 3 : (EDITOR_WIDTH - EDITOR_GAP) / 2;
     editor.style_button = editor_button(panel, "Style", mode_width);
     lv_obj_set_pos(editor.style_button, EDITOR_MARGIN, 366);
     lv_obj_set_style_opa(editor.style_button, LV_OPA_60, LV_STATE_DISABLED);
     lv_obj_add_event_cb(editor.style_button, choose_customize_mode, LV_EVENT_CLICKED, NULL);
     editor.color_button = editor_button(panel, "Color", mode_width);
     lv_obj_set_pos(editor.color_button, EDITOR_MARGIN + mode_width + EDITOR_GAP, 366);
-    lv_obj_add_event_cb(editor.color_button, choose_customize_mode, LV_EVENT_CLICKED, (void *)1);
+    lv_obj_add_event_cb(editor.color_button, choose_customize_mode, LV_EVENT_CLICKED, (void *)EDIT_COLOR);
+    editor.finish_button = NULL;
+    if (hybrid) {
+        editor.finish_button = editor_button(panel, "Finish", mode_width);
+        lv_obj_set_pos(editor.finish_button, EDITOR_MARGIN + 2 * (mode_width + EDITOR_GAP), 366);
+        lv_obj_set_style_opa(editor.finish_button, LV_OPA_60, LV_STATE_DISABLED);
+        lv_obj_add_event_cb(editor.finish_button, choose_customize_mode, LV_EVENT_CLICKED, (void *)EDIT_FINISH);
+    }
 
     for (unsigned i = 0; i < EDITOR_PALETTE_SIZE; i++) {
         editor.options[i] = editor_button(panel, "", 0);
@@ -1583,6 +1618,12 @@ static void open_customize(lv_event_t *event)
     }
     show_customize_options();
     draw_customize_preview();
+}
+
+static void open_customize(lv_event_t *event)
+{
+    lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
+    build_customize(lv_obj_get_screen(lv_event_get_target_obj(event)), false);
     ESP_LOGI(TAG, "customize: opened");
 }
 
@@ -1601,6 +1642,7 @@ static void toggle_care(lv_event_t *event)
         show_care_status();
     }
     lv_obj_set_flag(care.menu, LV_OBJ_FLAG_HIDDEN, !hidden);
+    lv_timer_ready(refresh_timer);
 }
 
 static void choose_care(lv_event_t *event)
@@ -1740,8 +1782,448 @@ static void make_care_menu(lv_obj_t *screen)
     care.needs_tick = lv_tick_get();
 }
 
+static bool enter_enclosure(void)
+{
+    const lv_image_dsc_t *image = enclosure_image(setup.profile.enclosure);
+    if (!image) {
+        return false;
+    }
+    lv_obj_t *screen = setup.screen;
+    lv_obj_clean(screen);
+    shape(screen, 0x132F38, LV_OPA_COVER, 0);
+    enclosure_release_previews(setup.profile.enclosure);
+    setup.page = SETUP_DONE;
+    appearance = setup.profile.appearance;
+
+    habitat.scene = lv_image_create(screen);
+    lv_indev_t *touch = bsp_display_get_input_dev();
+    if (touch) {
+        lv_obj_add_flag(habitat.scene, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(habitat.scene, habitat_tapped, LV_EVENT_CLICKED, NULL);
+    }
+    pet.shadow = make_ground_shadow(screen);
+    pet.image = lv_image_create(screen);
+    lv_obj_remove_flag(pet.image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    pet.name_tag = label(screen, setup.profile.name, 0xF4FFFF);
+    lv_obj_set_style_text_font(pet.name_tag, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_bg_color(pet.name_tag, lv_color_hex(0x063744), 0);
+    lv_obj_set_style_bg_opa(pet.name_tag, LV_OPA_70, 0);
+    lv_obj_set_style_radius(pet.name_tag, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_hor(pet.name_tag, 8, 0);
+    lv_obj_set_style_pad_ver(pet.name_tag, 4, 0);
+    lv_obj_update_layout(pet.name_tag);
+
+    make_bubble(screen);
+    make_customize_button(screen);
+    make_care_menu(screen);
+    start_enclosure(setup.profile.enclosure, image);
+    board_io_take_presses();
+    lv_timer_set_cb(motion_timer, wander);
+    motion_period = MOTION_MS;
+    lv_timer_set_period(motion_timer, motion_period);
+#if CONFIG_AEROCUB_SIMULATOR
+    const pet_profile_t *profile = &setup.profile;
+    ESP_LOGI(TAG, "profile: %s kind=%u metal=%02x body=%u", profile->name, profile->kind,
+             profile->appearance.metal_parts, profile->appearance.choice[BLOB_PART_BODY]);
+    if (!setup.returning) {
+        ESP_LOGI(TAG, "budget: setup internal=%zu", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
+#endif
+    ESP_LOGI(TAG, "%s", touch ? "ready: enclosure touch enabled" : "ready: display only");
+    return true;
+}
+
+static void setup_navigate(lv_event_t *event)
+{
+    show_setup((setup_page_t)(uintptr_t)lv_event_get_user_data(event));
+}
+
+static lv_obj_t *setup_button(lv_obj_t *parent, const char *caption, int width, int x, int y,
+                             lv_event_cb_t click, unsigned action)
+{
+    lv_obj_t *button = editor_button(parent, caption, width);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_add_event_cb(button, click, LV_EVENT_CLICKED, (void *)(uintptr_t)action);
+    return button;
+}
+
+static void choose_kind(lv_event_t *event)
+{
+    const unsigned kind = (uintptr_t)lv_event_get_user_data(event);
+    if (setup.profile.kind != kind) {
+        setup.profile.kind = kind;
+        setup.profile.appearance.metal_parts = kind == PET_INORGANIC ? BLOB_METAL_MASK :
+                                               kind == PET_HYBRID ? 1u << BLOB_PART_BODY : 0;
+    }
+    show_setup(SETUP_APPEARANCE);
+}
+
+static const char *const upper_keys[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", LV_SYMBOL_BACKSPACE, "\n",
+    "Aa", "Z", "X", "C", "V", "B", "N", "M", "Space", "",
+};
+static const char *const lower_keys[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", LV_SYMBOL_BACKSPACE, "\n",
+    "Aa", "z", "x", "c", "v", "b", "n", "m", "Space", "",
+};
+
+static void update_name(void)
+{
+    const char *name = setup.profile.name;
+    const size_t length = strlen(name);
+    lv_label_set_text_static(setup.field, length ? name : "Enter name");
+    lv_obj_set_state(setup.next, LV_STATE_DISABLED, !length || name[length - 1] == ' ');
+}
+
+static void name_key(lv_event_t *event)
+{
+    lv_obj_t *keyboard = lv_event_get_target_obj(event);
+    const char *key = lv_buttonmatrix_get_button_text(keyboard, lv_buttonmatrix_get_selected_button(keyboard));
+    if (!key) {
+        return;
+    }
+    char *name = setup.profile.name;
+    const size_t length = strlen(name);
+    if (strcmp(key, "Aa") == 0) {
+        const char *const *map = lv_buttonmatrix_get_map(keyboard);
+        lv_buttonmatrix_set_map(keyboard, map == upper_keys ? lower_keys : upper_keys);
+        lv_buttonmatrix_set_button_width(keyboard, 38, 2);
+        return;
+    }
+    if (strcmp(key, LV_SYMBOL_BACKSPACE) == 0) {
+        if (length) {
+            name[length - 1] = '\0';
+        }
+    } else if (length < PET_NAME_MAX && (length || key[1] == '\0')) {
+        name[length] = key[1] ? ' ' : key[0];
+        name[length + 1] = '\0';
+    }
+    update_name();
+}
+
+static void preview_home(unsigned index)
+{
+    setup.profile.enclosure = index;
+    lv_image_set_src(setup.preview, NULL);
+    enclosure_release_previews(index);
+    const lv_image_dsc_t *image = enclosure_image(index);
+    lv_image_set_src(setup.preview, image);
+    lv_obj_set_state(setup.next, LV_STATE_DISABLED, !image);
+    lv_label_set_text_static(setup.error, image ? "" : "Could not preview this home");
+    for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
+        lv_obj_set_state(setup.homes[i], LV_STATE_CHECKED, i == index);
+    }
+}
+
+static void choose_home(lv_event_t *event)
+{
+    preview_home((uintptr_t)lv_event_get_user_data(event));
+}
+
+static void save_profile_task(void *unused)
+{
+    (void)unused;
+    const bool saved = pet_profile_save(&setup.profile);
+    atomic_store(&setup.save, saved ? SAVE_OK : SAVE_FAILED);
+    vTaskDelete(NULL);
+}
+
+static void create_pet(lv_event_t *event)
+{
+    (void)event;
+    atomic_store(&setup.save, SAVE_WRITING);
+    lv_obj_add_state(setup.next, LV_STATE_DISABLED);
+    lv_obj_add_state(setup.back, LV_STATE_DISABLED);
+    for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
+        lv_obj_add_state(setup.homes[i], LV_STATE_DISABLED);
+    }
+    lv_label_set_text_static(setup.error, "Saving...");
+    if (xTaskCreate(save_profile_task, "pet_save", 3072, NULL, 4, NULL) != pdPASS) {
+        atomic_store(&setup.save, SAVE_FAILED);
+    }
+}
+
+static void render_splash_bubble(uint32_t *pixels, int size, const uint16_t *backdrop)
+{
+    const float step = 2.0f / size;
+    for (int y = 0; y < size; y++) {
+        const float v = (y + 0.5f) * step - 1;
+        for (int x = 0; x < size; x++) {
+            const float u = (x + 0.5f) * step - 1;
+            const float radius = u * u + v * v;
+            uint32_t pixel = 0;
+            if (radius < 1.0f) {
+                const float sphere = sqrtf(1.0f - radius);
+                const float light = render_max(0, 0.66f * sphere - 0.42f * u - 0.5f * v);
+                const float top_x = u + 0.28f;
+                const float top_y = v + 0.51f + 0.35f * u;
+                const float window = render_max(0, 1.0f - 2.6f * top_x * top_x - 11.0f * top_y * top_y);
+                const float lower_x = u - 0.22f;
+                const float lower_y = v - 0.78f + 0.33f * u;
+                const float reflected = render_max(0, 1.0f - 2.8f * lower_x * lower_x - 26.0f * lower_y * lower_y);
+                const float rim = 1.0f - sphere;
+                const float sheen = render_min(1.0f, window * window + 0.63f * reflected + 0.47f * rim * rim);
+                float red = 21.0f + 76.0f * light + 40.0f * reflected;
+                float green = 135.0f + 77.0f * light + 33.0f * reflected;
+                float blue = 185.0f + 60.0f * light;
+                red += (255.0f - red) * sheen;
+                green += (255.0f - green) * sheen;
+                blue += (255.0f - blue) * sheen;
+                float alpha = render_min(255.0f, 45.0f + 144.0f * rim + 158.0f * sheen);
+                if (backdrop) {
+                    // A settled bubble can sample the scenery at its final position once.
+                    const float lens = 0.54f + 0.46f * radius;
+                    const int source_x = size / 2 + (int)((x - size / 2) * lens);
+                    const int source_y = size / 2 + (int)((y - size / 2) * lens);
+                    const uint16_t sample = backdrop[source_y * ENCLOSURE_PIXELS + source_x];
+                    const float glass = alpha / 255.0f;
+                    red = red * glass + (sample >> 11) * (255.0f / 31.0f) * (1.0f - glass);
+                    green = green * glass + ((sample >> 5) & 63) * (255.0f / 63.0f) * (1.0f - glass);
+                    blue = blue * glass + (sample & 31) * (255.0f / 31.0f) * (1.0f - glass);
+                    alpha = 255.0f;
+                }
+                alpha *= render_min(1.0f, 34.0f * (1.0f - radius));
+                pixel = ((uint32_t)alpha << 24) | ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+            }
+            *pixels++ = pixel;
+        }
+    }
+}
+
+static void make_splash(lv_obj_t *screen)
+{
+    aqua_glass(screen, lv_color_hex(0xD2FBFF), lv_color_hex(0x28ACBE), 0);
+    const lv_image_dsc_t *meadow = enclosure_image(0);
+    setup.splash_backdrop = meadow;
+    if (meadow) {
+        lv_obj_t *scene = lv_image_create(screen);
+        lv_image_set_src(scene, meadow);
+    }
+
+    // Native sizes keep the animation off the pixel transform path.
+    uint32_t *pixels = blob_pixels;
+    for (unsigned i = 0; i < sizeof(splash_bubbles) / sizeof(splash_bubbles[0]); i++) {
+        const int size = splash_bubbles[i].size;
+        render_splash_bubble(pixels, size, NULL);
+        lv_image_dsc_t *image = &setup.bubble_images[i];
+        *image = (lv_image_dsc_t){
+            .header = {
+                .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                .w = size, .h = size, .stride = size * 4,
+            },
+            .data_size = size * size * sizeof(*pixels), .data = (const uint8_t *)pixels,
+        };
+        pixels += size * size;
+        lv_obj_t *bubble = lv_image_create(screen);
+        setup.bubbles[i] = bubble;
+        lv_image_set_src(bubble, image);
+        lv_obj_set_style_opa(bubble, LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(bubble, splash_bubbles[i].pond_x, splash_bubbles[i].pond_y);
+    }
+
+    lv_obj_t *glint = lv_obj_create(screen);
+    setup.splash_glint = glint;
+    shape(glint, 0, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(glint, 21, 21);
+    lv_obj_t *ray = lv_obj_create(glint);
+    shape(ray, 0xFFFFFF, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    lv_obj_set_size(ray, 21, 3);
+    lv_obj_center(ray);
+    ray = lv_obj_create(glint);
+    shape(ray, 0xFFFFFF, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    lv_obj_set_size(ray, 3, 21);
+    lv_obj_center(ray);
+    lv_obj_set_style_opa(glint, LV_OPA_TRANSP, 0);
+
+    lv_obj_t *logo = lv_obj_create(screen);
+    setup.splash_logo = logo;
+    aqua_glass(logo, lv_color_hex(0xF9FFFF), lv_color_hex(0x85DEEB), LV_RADIUS_CIRCLE);
+    lv_obj_set_size(logo, 246, 64);
+    lv_obj_set_pos(logo, 117, 278);
+    lv_obj_set_style_bg_opa(logo, LV_OPA_90, 0);
+    lv_obj_set_style_shadow_width(logo, 14, 0);
+    lv_obj_set_style_shadow_offset_y(logo, 4, 0);
+    lv_obj_set_style_shadow_color(logo, lv_color_hex(0x146559), 0);
+    lv_obj_set_style_shadow_opa(logo, LV_OPA_40, 0);
+    lv_obj_t *wordmark = label(logo, "Aerocub", 0x11485E);
+    lv_obj_set_style_text_letter_space(wordmark, 2, 0);
+    lv_obj_center(wordmark);
+    lv_obj_update_layout(wordmark);
+    lv_obj_set_style_transform_pivot_x(wordmark, lv_obj_get_width(wordmark) / 2, 0);
+    lv_obj_set_style_transform_pivot_y(wordmark, lv_obj_get_height(wordmark) / 2, 0);
+    lv_obj_set_style_transform_scale_x(wordmark, 448, 0);
+    lv_obj_set_style_transform_scale_y(wordmark, 448, 0);
+    lv_obj_set_style_opa(logo, LV_OPA_TRANSP, 0);
+    setup.splash_start = lv_tick_get();
+    ESP_LOGI(TAG, "setup: splash");
+}
+
+static void splash_opacity(lv_obj_t *obj, lv_opa_t opacity)
+{
+    if (lv_obj_get_style_opa(obj, 0) != opacity) {
+        lv_obj_set_style_opa(obj, opacity, 0);
+    }
+}
+
+static void animate_splash(int age)
+{
+    for (unsigned i = 0; i < sizeof(splash_bubbles) / sizeof(splash_bubbles[0]); i++) {
+        const int elapsed = LV_CLAMP(0, age - splash_bubbles[i].start, splash_bubbles[i].duration);
+        if (!elapsed) {
+            continue;
+        }
+        const int t = elapsed * PROGRESS_MAX / splash_bubbles[i].duration;
+        const int rise = t * t / PROGRESS_MAX * (3 * PROGRESS_MAX - 2 * t) / PROGRESS_MAX;
+        const int drift = 16 * lv_trigo_sin(t * 180 / PROGRESS_MAX) / LV_TRIGO_SIN_MAX;
+        const int x = splash_bubbles[i].pond_x + (splash_bubbles[i].sky_x - splash_bubbles[i].pond_x) *
+                      rise / PROGRESS_MAX + drift;
+        const int y = splash_bubbles[i].pond_y + (splash_bubbles[i].sky_y - splash_bubbles[i].pond_y) *
+                      rise / PROGRESS_MAX;
+        lv_obj_set_pos(setup.bubbles[i], x, y);
+        splash_opacity(setup.bubbles[i], LV_MIN(elapsed, 430) * LV_OPA_COVER / 430);
+    }
+    if (setup.splash_backdrop && !setup.splash_refracted &&
+        age >= splash_bubbles[SPLASH_HERO].start + splash_bubbles[SPLASH_HERO].duration) {
+        const lv_image_dsc_t *hero = &setup.bubble_images[SPLASH_HERO];
+        const uint16_t *background = (const uint16_t *)setup.splash_backdrop->data;
+        background += splash_bubbles[SPLASH_HERO].sky_y * ENCLOSURE_PIXELS + splash_bubbles[SPLASH_HERO].sky_x;
+        render_splash_bubble((uint32_t *)hero->data, SPLASH_ORB, background);
+        lv_obj_invalidate(setup.bubbles[SPLASH_HERO]);
+        setup.splash_refracted = true;
+    }
+    const int highlight = LV_CLAMP(0, age - 2240, 550);
+    const int glow = LV_MIN(highlight, 550 - highlight) * LV_OPA_COVER / 275;
+    if (glow) {
+        lv_obj_t *orb = setup.bubbles[SPLASH_HERO];
+        lv_obj_set_pos(setup.splash_glint, lv_obj_get_x(orb) + 12 + highlight * 67 / 550,
+                       lv_obj_get_y(orb) + 32 - glow / 24);
+    }
+    splash_opacity(setup.splash_glint, glow);
+    splash_opacity(setup.splash_logo, LV_CLAMP(0, age - 1450, 650) * LV_OPA_COVER / 650);
+}
+
+static void show_setup(setup_page_t page)
+{
+    lv_obj_t *screen = setup.screen;
+    lv_obj_clean(screen);
+    if (setup.page == SETUP_HOME || setup.page == SETUP_SPLASH) {
+        enclosure_release_previews(ENCLOSURE_COUNT);
+    }
+    editor.panel = NULL;
+    setup.page = page;
+    if (page == SETUP_APPEARANCE) {
+        build_customize(screen, true);
+        return;
+    }
+    aqua_glass(screen, lv_color_hex(0xF0FFFF), lv_color_hex(0x6FBBCD), 0);
+    if (page == SETUP_KIND) {
+        lv_obj_align(label(screen, "Create Pet", 0x153B45), LV_ALIGN_TOP_MID, 0, 83);
+        lv_obj_align(label(screen, "Choose a material", 0x153B45), LV_ALIGN_TOP_MID, 0, 120);
+        static const char *const names[] = {"Organic", "Inorganic", "Hybrid"};
+        for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+            lv_obj_t *button = setup_button(screen, names[i], 280, 100, 171 + 69 * i, choose_kind, i);
+            lv_obj_set_state(button, LV_STATE_CHECKED, i == setup.profile.kind);
+        }
+        ESP_LOGI(TAG, "setup: create pet");
+    } else if (page == SETUP_NAME) {
+        lv_obj_align(label(screen, "Name your pet", 0x153B45), LV_ALIGN_TOP_MID, 0, 33);
+        setup_button(screen, "Back", 92, 24, 18, setup_navigate, SETUP_APPEARANCE);
+        setup.next = setup_button(screen, "Next", 92, 364, 18, setup_navigate, SETUP_HOME);
+        lv_obj_set_style_opa(setup.next, LV_OPA_60, LV_STATE_DISABLED);
+        lv_obj_t *field = lv_obj_create(screen);
+        aqua_glass(field, lv_color_hex(0xF7FFFF), lv_color_hex(0xD7F4F4), 20);
+        lv_obj_set_size(field, EDITOR_WIDTH, 72);
+        lv_obj_set_pos(field, 24, 99);
+        setup.field = label(field, "", 0x153B45);
+        lv_obj_center(setup.field);
+        update_name();
+        lv_obj_t *keyboard = lv_buttonmatrix_create(screen);
+        aqua_glass(keyboard, lv_color_hex(0xDBF5F7), lv_color_hex(0x89D0D9), 16);
+        lv_obj_add_flag(keyboard, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(keyboard, EDITOR_WIDTH, 236);
+        lv_obj_set_pos(keyboard, 24, 191);
+        lv_obj_set_style_pad_all(keyboard, 8, 0);
+        lv_obj_set_style_pad_gap(keyboard, 4, 0);
+        lv_obj_set_style_radius(keyboard, 8, LV_PART_ITEMS);
+        lv_obj_set_style_bg_opa(keyboard, LV_OPA_COVER, LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(keyboard, lv_color_hex(0xF6FFFF), LV_PART_ITEMS);
+        lv_obj_set_style_text_color(keyboard, lv_color_hex(0x153B45), LV_PART_ITEMS);
+        lv_obj_set_style_text_font(keyboard, &lv_font_montserrat_18, LV_PART_ITEMS);
+        lv_buttonmatrix_set_map(keyboard, upper_keys);
+        lv_buttonmatrix_set_button_width(keyboard, 38, 2);
+        lv_obj_add_event_cb(keyboard, name_key, LV_EVENT_VALUE_CHANGED, NULL);
+    } else {
+        setup.preview = lv_image_create(screen);
+        lv_obj_t *toolbar = lv_obj_create(screen);
+        aqua_glass(toolbar, lv_color_hex(0xF0FFFF), lv_color_hex(0x86CAD3), 22);
+        lv_obj_set_size(toolbar, EDITOR_WIDTH, 148);
+        lv_obj_set_pos(toolbar, EDITOR_MARGIN, 307);
+        lv_obj_align(label(toolbar, "Choose a home", 0x153B45), LV_ALIGN_TOP_MID, 0, 13);
+        const unsigned width = (EDITOR_WIDTH - 2 * EDITOR_MARGIN - 2 * EDITOR_GAP) / ENCLOSURE_COUNT;
+        for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
+            setup.homes[i] = setup_button(toolbar, enclosures[i].name, width,
+                                          EDITOR_MARGIN + i * (width + EDITOR_GAP), 42, choose_home, i);
+        }
+        setup.back = setup_button(screen, "Back", 92, 24, 18, setup_navigate, SETUP_NAME);
+        setup.next = setup_button(toolbar, "Create Pet", 150, (EDITOR_WIDTH - 150) / 2, 96, create_pet, 0);
+        setup.error = label(screen, "", 0xFFFFFF);
+        lv_obj_set_style_bg_color(setup.error, lv_color_hex(0x153B45), 0);
+        lv_obj_set_style_bg_opa(setup.error, LV_OPA_80, 0);
+        lv_obj_align(setup.error, LV_ALIGN_CENTER, 0, 30);
+        preview_home(setup.profile.enclosure);
+    }
+}
+
+static void run_setup(lv_timer_t *timer)
+{
+    if (setup.page == SETUP_SPLASH) {
+        if (!setup.splash_start) {
+            make_splash(setup.screen);
+            lv_obj_invalidate(setup.screen);
+            return;
+        }
+        const int age = lv_tick_elaps(setup.splash_start);
+        if (age < SPLASH_MS) {
+            animate_splash(age);
+            return;
+        }
+        ESP_LOGI(TAG, "setup: intro complete after %d ms", age);
+        if (setup.returning) {
+            if (!enter_enclosure()) {
+                lv_obj_center(label(setup.screen, "Could not open enclosure", 0x153B45));
+                lv_timer_pause(timer);
+            }
+        } else {
+            show_setup(SETUP_KIND);
+            lv_timer_set_period(timer, MOTION_MS);
+        }
+    } else if (setup.page == SETUP_APPEARANCE && editor.pose_pending) {
+        draw_customize_preview();
+    } else if (setup.page == SETUP_HOME) {
+        const int saved = atomic_load(&setup.save);
+        if (saved == SAVE_OK) {
+            ESP_LOGI(TAG, "setup: profile saved");
+            enter_enclosure();
+        } else if (saved == SAVE_FAILED) {
+            atomic_store(&setup.save, SAVE_IDLE);
+            lv_label_set_text_static(setup.error, "Save failed. Try again.");
+            lv_obj_remove_state(setup.next, LV_STATE_DISABLED);
+            lv_obj_remove_state(setup.back, LV_STATE_DISABLED);
+            for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
+                lv_obj_remove_state(setup.homes[i], LV_STATE_DISABLED);
+            }
+        }
+    }
+}
+
 void app_main(void)
 {
+    setup.returning = pet_profile_load(&setup.profile);
     bsp_display_config_t config = BSP_DISPLAY_DEFAULT_CONFIG();
     // shortcut: use partial flushes until the BSP can send a full frame within the SPI limit.
     config.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
@@ -1764,29 +2246,16 @@ void app_main(void)
         ESP_LOGE(TAG, "Voice console unavailable");
     }
 
-    lv_obj_t *screen = lv_display_get_screen_active(display);
-    lv_timer_set_period(lv_display_get_refr_timer(display), DISPLAY_REFRESH_MS);
-    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    habitat.scene = lv_image_create(screen);
+    setup.screen = lv_display_get_screen_active(display);
+    refresh_timer = lv_display_get_refr_timer(display);
+    lv_timer_set_period(refresh_timer, DISPLAY_REFRESH_MS);
     lv_indev_t *touch = bsp_display_get_input_dev();
     if (touch) {
         lv_timer_set_period(lv_indev_get_read_timer(touch), TOUCH_POLL_MS);
-        lv_obj_add_flag(habitat.scene, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(habitat.scene, habitat_tapped, LV_EVENT_CLICKED, NULL);
     }
-
-    pet.shadow = make_ground_shadow(screen);
-    pet.image = lv_image_create(screen);
-    lv_obj_remove_flag(pet.image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-
-    make_controls(screen);
-    make_bubble(screen);
-    make_customize_button(screen);
-    make_care_menu(screen);
-    if (select_enclosure(0)) {
-        motion_timer = lv_timer_create(wander, MOTION_MS, NULL);
-        ESP_LOGI(TAG, "%s", touch ? "ready: enclosure touch enabled" : "ready: display only");
-    }
+    shape(setup.screen, 0x124E69, LV_OPA_COVER, 0);
+    motion_timer = lv_timer_create(run_setup, SPLASH_FRAME_MS, NULL);
+    lv_timer_ready(motion_timer);
     bsp_display_unlock();
     board_io_start();
 #if AEROCUB_PET_LINK

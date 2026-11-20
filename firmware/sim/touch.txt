@@ -1,51 +1,46 @@
-2.2 touch 220 274 1
-2.4 touch 220 274 0
-2.8 touch 220 274 1
-3.0 touch 220 274 0
-3.2 touch 295 350 1
-3.36 touch 295 350 0
-8.2 touch 224 409 1
-8.36 touch 224 409 0
-14.0 touch 103 152 1
-14.16 touch 103 152 0
-16.9 touch 348 409 1
-17.08 touch 348 409 0
-17.6 touch 310 361 1
-17.7 touch 310 361 0
-17.85 touch 310 361 1
-17.95 touch 310 361 0
-18.8 uart0 +
-19.05 uart0 -
-19.7 uart0 +
-19.9 uart0 +
-20.1 uart0 +
-20.3 uart0 +
-20.5 uart0 +
-20.8 uart0 -
-21.2 press ai 180
-23.4 press boot 180
-24.23 touch 389 59 1
-24.42 touch 389 59 0
-24.80 touch 294 442 1
-24.99 touch 294 442 0
-25.04 touch 410 40 1
-25.19 touch 410 40 0
-25.30 touch 224 409 1
-25.50 touch 224 409 0
-26.10 touch 91 59 1
-26.29 touch 91 59 0
-26.65 touch 117 121 1
-27.10 touch 117 121 0
-29.61 touch 91 59 1
-29.79 touch 91 59 0
-30.03 touch 240 121 1
-30.21 touch 240 121 0
-32.40 touch 305 325 1
-32.55 touch 305 325 0
-32.72 touch 261 325 1
-32.90 touch 261 325 0
-35.10 touch 91 59 1
-35.28 touch 91 59 0
-35.55 touch 362 121 1
-35.73 touch 362 121 0
-37.05 uart0 ?
+0 waituart0 6 aerocub: ready:
+0.100 touch 261 278 1
+0.300 touch 261 278 0
+0.700 touch 261 278 1
+0.900 touch 261 278 0
+1.100 touch 295 350 1
+1.260 touch 295 350 0
+11.900 touch 103 152 1
+12.060 touch 103 152 0
+15.500 touch 310 361 1
+15.600 touch 310 361 0
+15.750 touch 310 361 1
+15.850 touch 310 361 0
+16.700 uart0 +
+16.950 uart0 -
+17.600 uart0 +
+17.800 uart0 +
+18.000 uart0 +
+18.200 uart0 +
+18.400 uart0 +
+18.700 uart0 -
+19.100 press ai 180
+21.300 press boot 180
+22.130 touch 389 59 1
+22.320 touch 389 59 0
+22.700 touch 294 442 1
+22.890 touch 294 442 0
+22.940 touch 410 40 1
+23.090 touch 410 40 0
+24.000 touch 91 59 1
+24.190 touch 91 59 0
+24.550 touch 117 121 1
+25.000 touch 117 121 0
+27.510 touch 91 59 1
+27.690 touch 91 59 0
+27.930 touch 240 121 1
+28.110 touch 240 121 0
+30.300 touch 305 325 1
+30.450 touch 305 325 0
+30.620 touch 261 325 1
+30.800 touch 261 325 0
+33.000 touch 91 59 1
+33.180 touch 91 59 0
+33.450 touch 362 121 1
+33.630 touch 362 121 0
+34.950 uart0 ?

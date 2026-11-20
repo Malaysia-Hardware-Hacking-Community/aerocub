@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { PIXELS = BLOB_WIDTH * BLOB_HEIGHT, COMPACT_LEFT = (BLOB_WIDTH - BLOB_COMPACT_WIDTH) / 2 };
@@ -67,11 +68,12 @@ static void check_bounces(void)
     }
 }
 
-static void check_face(blob_pose_t pose, blob_face_t face, const blob_appearance_t *appearance)
+static void check_face_at_scale(blob_pose_t pose, blob_face_t face, const blob_appearance_t *appearance,
+                                unsigned scale)
 {
     const blob_face_t blink = {.blink = 8, .look = -3};
-    blob_model_render(full, pose, face, appearance);
-    blob_model_render(sprite, pose, (blob_face_t){0}, appearance);
+    blob_model_render_scaled(full, pose, face, appearance, scale);
+    blob_model_render_scaled(sprite, pose, (blob_face_t){0}, appearance, scale);
     memcpy(neutral, sprite, sizeof(neutral));
     blob_face_render(blink, NULL);
     blob_face_bounds_t bounds;
@@ -80,7 +82,8 @@ static void check_face(blob_pose_t pose, blob_face_t face, const blob_appearance
     for (int i = 0; i < PIXELS; i++) {
         const int x = i % BLOB_WIDTH;
         assert((sprite[i] >> 24) == (neutral[i] >> 24));
-        if (!pose.reach && !pose.wave && (x < COMPACT_LEFT || x >= COMPACT_LEFT + BLOB_COMPACT_WIDTH)) {
+        if (scale <= BLOB_SCALE_ONE && !pose.reach && !pose.wave &&
+            (x < COMPACT_LEFT || x >= COMPACT_LEFT + BLOB_COMPACT_WIDTH)) {
             assert(sprite[i] >> 24 == 0);
         }
     }
@@ -97,6 +100,38 @@ static void check_face(blob_pose_t pose, blob_face_t face, const blob_appearance
         }
     }
     assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
+}
+
+static void check_face(blob_pose_t pose, blob_face_t face, const blob_appearance_t *appearance)
+{
+    check_face_at_scale(pose, face, appearance, BLOB_SCALE_ONE);
+}
+
+static void check_display_scale(void)
+{
+    const blob_appearance_t metal = {.metal_parts = BLOB_METAL_MASK};
+    const unsigned scales[] = {173, 224, BLOB_SCALE_ONE};
+    const blob_face_t expression = {.expression = BLOB_SMILING};
+    for (unsigned i = 0; i < sizeof(scales) / sizeof(scales[0]); i++) {
+        const unsigned scale = scales[i];
+        for (int yaw = -135; yaw <= 180; yaw += 45) {
+            blob_pose_t pose = {.yaw = yaw, .bank = 4, .feet = {{-7, 4, 0}, {7, -4, 7}}};
+            check_face_at_scale(pose, expression, &classic, scale);
+            check_face_at_scale(pose, expression, &metal, scale);
+            pose.squash = -4;
+            pose.wave = 10;
+            check_face_at_scale(pose, expression, &classic, scale);
+            pose.wave = 0;
+            pose.scoop = 2 * BLOB_SCOOP_STEPS;
+            int x, y, scaled_x, scaled_y;
+            blob_model_render(sprite, pose, expression, &metal);
+            blob_scoop_center(pose.scoop, &x, &y);
+            blob_model_render_scaled(sprite, pose, expression, &metal, scale);
+            blob_scoop_center(pose.scoop, &scaled_x, &scaled_y);
+            assert(abs(scaled_x - x * (int)scale / BLOB_SCALE_ONE) <= 2);
+            assert(abs(scaled_y - y * (int)scale / BLOB_SCALE_ONE) <= 2);
+        }
+    }
 }
 
 static void check_resting_shell(void)
@@ -205,6 +240,57 @@ static void check_part_tints(void)
     assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
 }
 
+static void check_finishes(void)
+{
+    const blob_pose_t pose = {.yaw = 17, .reach = 8};
+    const blob_face_t smile = {.expression = BLOB_SMILING};
+    blob_model_render(neutral, pose, smile, &classic);
+    for (unsigned part = BLOB_PART_BODY; part < BLOB_PART_COLOR; part++) {
+        const blob_appearance_t hybrid = {.metal_parts = 1u << part};
+        blob_model_render(sprite, pose, smile, &hybrid);
+        assert(memcmp(sprite, neutral, sizeof(neutral)) != 0);
+        assert(memcmp(sprite + (BLOB_FEET_Y - 1) * BLOB_WIDTH, neutral + (BLOB_FEET_Y - 1) * BLOB_WIDTH,
+                      (BLOB_HEIGHT - BLOB_FEET_Y + 1) * BLOB_WIDTH * sizeof(*sprite)) == 0 ||
+               part == BLOB_PART_FEET);
+    }
+    blob_model_render(sprite, pose, smile, &classic);
+    assert(memcmp(sprite, neutral, sizeof(neutral)) == 0);
+    const blob_appearance_t metal = {.metal_parts = BLOB_METAL_MASK};
+    const blob_appearance_t hybrid = {.metal_parts = (1u << BLOB_PART_ARMS) | (1u << BLOB_PART_FEET)};
+    check_face(pose, smile, &metal);
+    check_face(pose, smile, &hybrid);
+
+    for (unsigned style = 0; style < blob_parts[BLOB_PART_BODY].count; style++) {
+        blob_appearance_t robot = metal;
+        for (unsigned part = 0; part < BLOB_PART_COLOR; part++) {
+            robot.choice[part] = style;
+        }
+        const blob_face_t anxious = {.expression = BLOB_ANXIOUS, .look = 3};
+        blob_model_render(neutral, (blob_pose_t){0}, smile, &robot);
+        blob_model_render(sprite, (blob_pose_t){0}, anxious, &robot);
+        unsigned brow_pixels = 0;
+        for (int i = 0; i < 30 * BLOB_WIDTH; i++) {
+            if ((sprite[i] & 0xFFFFFF) == 0xB9F9FF && neutral[i] != sprite[i]) {
+                assert(((neutral[i] >> 16) & 255) < 80);
+                brow_pixels++;
+            }
+        }
+        assert(brow_pixels > 0);
+        for (int yaw = -150; yaw <= 180; yaw += 30) {
+            blob_pose_t motion = {.yaw = yaw, .bank = 5, .arm_swing = 5, .feet = {{-7, 4, 0}, {7, -4, 8}}};
+            check_face(motion, anxious, &robot);
+            motion.sit = BLOB_SIT_MAX;
+            check_face(motion, (blob_face_t){.expression = BLOB_SLEEPY, .blink = 7}, &robot);
+            motion.sit = 0;
+            motion.wave = 12;
+            check_face(motion, smile, &robot);
+            motion.wave = 0;
+            motion.scoop = BLOB_SCOOP_STEPS * 2;
+            check_face(motion, smile, &robot);
+        }
+    }
+}
+
 int main(void)
 {
     const blob_face_t expressions[] = {
@@ -275,6 +361,8 @@ int main(void)
     check_resting_shell();
     check_appearance();
     check_part_tints();
+    check_finishes();
+    check_display_scale();
     check_dew();
     check_bounces();
 

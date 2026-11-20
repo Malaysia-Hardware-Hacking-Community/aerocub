@@ -23,7 +23,7 @@ cd firmware
 idf.py --preview build
 ```
 
-The scene art uses the ESP-IDF large factory app layout. If you are reusing an older hardware `sdkconfig`, choose **Single factory app (large)** under **Partition Table** in `idf.py --preview menuconfig` before building. The full flash command below writes the updated partition table.
+First-run setup needs the **Custom partition table CSV** option under **Partition Table**. Fresh builds pick it up from the defaults. If you reuse a base hardware or simulator `sdkconfig` set to **Single factory app (large)**, select **Custom partition table CSV** with the filename `partitions.csv` in that build's `menuconfig` before rebuilding. Use the full flash command below to write the new table. Routine reflashes preserve an existing profile.
 
 New configurations use ESP-IDF's **Optimize for performance (-O2)** level. If you reuse a hardware or simulator `sdkconfig`, select it under **Compiler options → Optimization Level** in that build's menuconfig.
 
@@ -33,7 +33,7 @@ Connect the ESP-Mosaico with a USB data cable. Replace `PORT` with its serial de
 idf.py --preview -p PORT flash monitor
 ```
 
-After cold boot, check each enclosure, walking, petting, and autonomous sitting. Press BOOT to switch enclosures. With the standard build and the voice relay stopped, press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the display initialized without a registered touch device. Check the preceding BSP logs.
+On the first cold boot, create a pet and choose its enclosure. Check walking, petting, autonomous sitting, and whether the name tag follows the pet. Reboot and confirm that the splash leads directly to the same pet and enclosure. With the standard build and the voice relay stopped, press AI to record a quarter-second microphone sample, play it back, and pulse the motor. A quiet mic produces a short chirp. The serial message `ready: display only` means the saved enclosure initialized without a registered touch device. Check the preceding BSP logs.
 
 ## Talk to the pet
 
@@ -48,7 +48,7 @@ idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON build
 idf.py --preview -B build/voice -D AEROCUB_LOCAL_VOICE=ON -p PORT flash monitor
 ```
 
-Wait for `Offline voice ready` before pressing **AI**. With the USB relay stopped, switch to Lagoon and ask “Where are you?” to check that the reply follows the current enclosure. The device reports minimum free internal RAM and PSRAM, plus audio-task stack headroom, after each turn. A connected USB voice relay takes priority while it is running.
+Wait for `Offline voice ready` before pressing **AI**. With the USB relay stopped, ask “Where are you?” to check that the reply names the pet's saved enclosure. The device reports minimum free internal RAM and PSRAM, plus audio-task stack headroom, after each turn. A connected USB voice relay takes priority while it is running.
 
 This build reserves 2.5 MiB for the app and 3 MiB for the model image. The pinned esp32sim release runs the USB relay tests in CI. Testing the complete offline path through the microphone, recognizer, and LCD requires a physical board. [ESP-SR model loading](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s31/flash_model/README.html)
 
@@ -105,7 +105,7 @@ sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf
 
 The simulator uses the same application and BSP with a separate output directory. Both builds use partial screen updates that fit the pinned BSP's SPI transfer limit. The simulator build adjusts the first pixel of a transfer when its color would be read as a display command by esp32sim v0.4.0. The smoke test checks touch, all three care actions, roaming, applying a color through Customize, gaze-gated waving, both board buttons, the motor, and the mic-to-speaker path. It saves `build/sim/screen.png`, `build/sim/audio.wav`, and `build/sim/smoke.log`.
 
-For manual interaction, open [esp32sim in a browser](https://mikroverk.github.io/esp32sim/), configure an ESP-Mosaico machine, and select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and click the pet or the meadow.
+For manual interaction, configure an ESP-Mosaico machine in the esp32sim browser app. Select `build/sim/bootloader/bootloader.bin`, `build/sim/partition_table/partition-table.bin`, and `build/sim/aerocub.bin` for the bootloader, partition table, and app. Boot the machine and create your pet. [esp32sim browser app](https://mikroverk.github.io/esp32sim/)
 
 If you have the [esp32sim source checkout](https://github.com/mikroverk/esp32sim/tree/v0.4.0), you can also run the interactive emulator locally. From `firmware/`, use its `web` directory and open `http://127.0.0.1:8080` while the command runs.
 
@@ -114,7 +114,7 @@ sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
   --web 8080 --web-dir /path/to/esp32sim/web --i2s-tone 0:900:0.25
 ```
 
-The command feeds a continuous test tone into the simulated mic. With the relay stopped, click **Enable audio** and press the emulated **AI button** to hear the mic check. Press **Boot key** to cycle enclosures and **Restart** to reboot into Meadow. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
+The command feeds a continuous test tone into the simulated mic. With the relay stopped, click **Enable audio** and press the emulated **AI button** to hear the mic check. **Restart** shows the splash and restores the pet from the running emulator's flash. Starting a new emulator process begins with fresh flash. **Boot key** discards an open Customize draft. Use `sim/touch.txt` for examples of timed touch, key presses, and UART input. [esp32sim CLI reference](https://github.com/mikroverk/esp32sim/blob/v0.4.0/docs/cli.md)
 
 The README gives the steps for testing a thought-bubble reply with a recording. The included clip was synthesized with Flite’s SLT voice and starts with a short pause so the emulator captures the start of the question. [Microphone test](../README.md#test-the-microphone) · [Flite](https://github.com/festvox/flite/tree/v2.2)
 
@@ -122,9 +122,21 @@ The Mosaico simulator tests gaze using UART0. Each `+` is one fresh sample of di
 
 The emulator models the board revision used by the [esp32sim Mosaico reference](https://github.com/mikroverk/esp32sim/tree/v0.4.0/examples/mosaico-demo). Check the physical board for its revision, boot behavior, and touch alignment before taking the firmware to the demo.
 
+### Test first-run setup
+
+Start with fresh emulator flash and let the **3.2-second intro** play. Watch the clear bubbles rise, the glass wordmark appear, and the glint sweep the large bubble. Choose **Organic**, **Inorganic**, or **Hybrid**, customize the pet, enter its name, then preview and choose a home. Tap **Create Pet** and watch the name tag follow the first walk. Use **Restart** in the same emulator session to replay the complete intro and confirm that it opens the same pet and home directly. [Startup sequence diagram](features.md#first-run-pet-creation)
+
+From `firmware/`, run the automated touch and restart check with Node.js 22.
+
+```sh
+node sim/first_run.mjs /path/to/roms/esp32s31_rev0_rom.elf
+```
+
+The check creates a hybrid pet from blank flash and restarts the simulated board. It checks the full screen duration and compares the opening, rise, reveal, and settled frames on both boots. It then verifies the moving name tag and saves `build/sim/first-run.log` and `build/sim/first-run-screen.png`.
+
 ### Test avatar customization
 
-In the preview, tap **Customize**, pick a part, then choose **Style** or **Color**. Try painting the body and hands different colors. Change **Base** to see how it updates body and limb parts on **Default**. Drag sideways on the preview or use the arrows to rotate. Apply your changes and switch enclosures to check that the look follows the pet. Open the editor again, change a part, and select **Cancel** to keep the applied look. Press **BOOT** from the editor to discard the draft and move to the next enclosure.
+In the preview, tap **Customize**, pick a part, then choose **Style** or **Color**. Try painting the body and hands different colors. Change **Base** to see how it updates body and limb parts on **Default**. Drag sideways on the preview or use the arrows to rotate. Apply your changes to see them in the current enclosure. Open the editor again, change a part, and select **Cancel** or press **BOOT** to discard the draft. Reboot restores the appearance you saved during setup.
 
 From `firmware/`, run the focused touch scenario against the simulator build.
 
@@ -134,23 +146,19 @@ sh sim/customize.sh /path/to/roms/esp32s31_rev0_rom.elf
 
 It changes the styles and colors of all six parts, exercises Base, Default, Apply, Cancel, and BOOT, then feeds and plays with the customized pet. It writes `build/sim/customize.log` and `build/sim/customize-screen.png`.
 
-## Emulator latency
+## Emulator latency and frame delivery
 
-In esp32sim v0.4.0, 24 Care menu toggles measured the time from touch release to the first frame showing the change. The emulator clock advances in 20 ms steps in this test. The local WebSocket measurement includes the time the emulator takes to produce and deliver the frame.
+The pet renderer draws at display scale for sprites at or below 1×. LVGL handles near-edge enlargement so stretched poses keep their margins. The intro updates every 45 ms, a walking pet every 25 ms, and a live rally every 24 ms. The local preview discards snapshots taken during a partial display update.
 
-| Measurement | Before | After |
-|---|---:|---:|
-| Emulated touch-to-display, p95 | 80 ms | 60 ms |
-| Local WebSocket, p95 | 608 ms | 346 ms |
-| Profiled instructions over 13 emulated seconds | 1.69 billion | 997 million |
+From `firmware/`, run `node sim/frame_pacing.mjs "$rom"` to measure changing, completed frames during the splash, a guided walk, and a beach-ball rally. The test prints both virtual and local WebSocket wall-clock measurements. The simulator sends a sample about every 20 emulated milliseconds. The measured rally follows the same scripted inputs and uses normal gameplay randomness.
 
-The performance build leaves 22% of the app partition free. Touch and display timing on the physical board still needs measurement.
+The touch check measures 24 Care toggles from release to the first completed frame showing the change. Its emulated p95 limit is 60 ms. Host speed and WebSocket delivery affect the wall-clock measurements. Physical touch and display timing still needs a board measurement.
 
 ## Continuous integration
 
 GitHub Actions builds the standard board and simulator firmware with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock. The workflow also builds the linked board and simulator firmware and runs the docked-visit test.
 
-The standard board and simulator builds each have a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs the original smoke test and a voice turn that feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both runs check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The workflow uploads emulator logs, budget measurements, and screenshots.
+The standard board and simulator builds each have a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs smoke and voice scenarios with saved pets. The voice test feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both scenarios check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The frame pacing check catches drops in completed preview frames during movement. A separate scenario starts with blank flash and verifies creation, restart, and name tag tracking. The workflow uploads emulator logs, budget measurements, and screenshots.
 
 After building both variants, run the same checks locally from `firmware/` with Node.js 22+ and the ESP-IDF environment active.
 
@@ -159,6 +167,8 @@ rom=/path/to/roms/esp32s31_rev0_rom.elf
 node sim/latency.mjs "$rom"
 sh sim/smoke.sh "$rom"
 python sim/check_budgets.py
+node sim/first_run.mjs "$rom"
+node sim/frame_pacing.mjs "$rom"
 ```
 
 Install the relay in a Python 3.13 environment, then run the voice check from `firmware/` with the ESP-IDF environment still active. [Relay setup](../README.md#install-the-voice-relay)

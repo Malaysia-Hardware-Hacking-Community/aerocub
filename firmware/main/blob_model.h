@@ -7,6 +7,7 @@ enum {
     BLOB_COMPACT_WIDTH = 120,
     BLOB_HEIGHT = 112,
     BLOB_FEET_Y = 100,
+    BLOB_SCALE_ONE = 256,
     BLOB_SIT_MAX = 12,
     BLOB_SIT_DROP = 21,
     BLOB_SCOOP_STEPS = 12,
@@ -39,7 +40,10 @@ typedef struct {
     uint8_t choice[BLOB_PART_COUNT];
     // Zero selects the default. Other values are the palette index plus one.
     uint8_t tint[BLOB_PART_COLOR];
+    uint8_t metal_parts;
 } blob_appearance_t;
+
+enum { BLOB_METAL_MASK = (1u << BLOB_PART_COLOR) - (1u << BLOB_PART_BODY) };
 
 enum { BLOB_PART_MAX_OPTIONS = BLOB_COLOR_COUNT };
 
@@ -83,6 +87,9 @@ typedef struct {
 
 void blob_model_render(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
                        const blob_appearance_t *appearance);
+// Project at or below BLOB_SCALE_ONE while keeping the feet pivot in place.
+void blob_model_render_scaled(uint32_t *pixels, blob_pose_t pose, blob_face_t face,
+                              const blob_appearance_t *appearance, unsigned scale);
 // Update the latest body buffer and optionally report the sprite pixels to refresh.
 void blob_face_render(blob_face_t face, blob_face_bounds_t *bounds);
 // Project the held prop from the latest body's feet pivot.
