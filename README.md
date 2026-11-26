@@ -44,6 +44,16 @@ sh sim/run.sh /path/to/roms/esp32s31_rev0_rom.elf \
 
 For a scripted self-test, stop the preview with **Ctrl+C** and run `sh sim/smoke.sh /path/to/roms/esp32s31_rev0_rom.elf` from `firmware/`.
 
+### Check frame rate
+
+Aerocub averaged **64.5 FPS on the emulated LCD** during walking and beach-ball play. CI requires a 60 FPS average for that scenario. The browser preview samples at 50 Hz in emulated time, and physical-board FPS still needs measurement. [Benchmark results and methodology](docs/bring-up.md#measured-display-performance)
+
+With the simulator firmware built, run this from `firmware/` with Node.js 22 and the ESP-IDF environment active.
+
+```sh
+node sim/frame_pacing.mjs /path/to/roms/esp32s31_rev0_rom.elf --lcd-rate
+```
+
 ## Test the microphone
 
 The simulator feeds a WAV recording into the pet’s microphone. **Enable audio** controls speaker playback. The pet’s voice replies appear as text.
@@ -102,7 +112,7 @@ The emulator relay transcribes English speech and matches supported topics such 
 | Path | Contents |
 | --- | --- |
 | [firmware/main/](firmware/main/) | ESP-IDF application, pet behavior, hardware I/O, rendering, and enclosure art |
-| [firmware/sim/](firmware/sim/) | Emulator runner, input fixtures, and smoke, voice, docking, and latency tests |
+| [firmware/sim/](firmware/sim/) | Emulator runner, input fixtures, and smoke, voice, docking, latency, and frame pacing tests |
 | [firmware/speech/](firmware/speech/) and [firmware/pet_link/](firmware/pet_link/) | Optional on-device speech recognition and docked visits |
 | [server/](server/) | Local Python speech relay |
 | [docs/](docs/) | Hardware bring-up, feature design, and demo preview |
