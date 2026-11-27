@@ -8,7 +8,7 @@ Shared instructions for agents working on Aerocub. Read this before changing the
 
 **The idea:** a Tamagotchi-style virtual pet that lives on an ESP-Mosaico and learns from its surroundings. It senses the room and how it is handled, keeps needs and a mood that change over time, talks with its owner by voice, and slowly picks up habits from what it observes: when the owner is around, how loud the room usually is, how often it gets played with.
 
-**The clock rules every choice.** Build time on the day is about 4 hours (12:30 to 16:30), with submission at 16:30 and judging after that. Pick the version that gives a working demo sooner. A pet that reacts on the device beats a smarter pet that only works on a laptop.
+**Track and deadline.** Aerocub is preparing for **Best Innovation**. Build time is 11:00–15:30 on 28 November 2026 in Kuala Lumpur (MYT, UTC+8), with lunch 12:00–13:00. Submit by **15:30**. Prioritize one working Agora voice interaction on the physical pet and capture it for the two-minute submission video. [Hackathon task queue](docs/hackathon.md) · [Participant handbook, pp. 10–13](https://www.canva.com/design/DAHaZPA1tVw/9AQni-Er5oBlhfzI521caQ/view#10)
 
 ## Hardware: ESP-Mosaico (CoreBoard V1.0)
 

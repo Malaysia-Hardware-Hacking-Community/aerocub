@@ -80,8 +80,8 @@ enum {
     BALL_CONTACT_MS = 100,
     BALL_FLOOR = BEACH_BALL_SIZE - 1,
     MOTION_MS = 33,
-    WALK_MOTION_MS = 25,
-    PLAY_MOTION_MS = 24,
+    ACTIVE_MOTION_MS = 14,
+    TURN_REFERENCE_MS = 25,
     DEW_REACH_MS = 150,
     DEW_GRASP_MS = 380,
     DEW_SIP_MS = 640,
@@ -1156,14 +1156,17 @@ static void wander(lv_timer_t *timer)
     if (!greeting && !listening && (expression == BLOB_EXCITED || care.action == CARE_NONE)) {
         animate_emotion(&pose, expression, now, direct_gaze);
     }
-    const int turn = (pose.yaw - pet.pose.yaw + 540) % 360 - 180;
-    const int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
-    pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
-    const blob_face_t face = expression_at(expression, now, direct_gaze);
     const bool ball_rolling = care.action == CARE_PLAY &&
                               (play.phase == BALL_OUTBOUND || play.phase == BALL_RETURNING);
-    const uint32_t period = ball_rolling ? PLAY_MOTION_MS :
-                            pet.travel_ms && !pose.sit ? WALK_MOTION_MS : MOTION_MS;
+    const bool animating = ball_rolling || (pet.travel_ms && !pose.sit);
+    const uint32_t period = animating ? ACTIVE_MOTION_MS : MOTION_MS;
+    const int turn = (pose.yaw - pet.pose.yaw + 540) % 360 - 180;
+    int turn_step = LV_CLAMP(4, (abs(turn) + 2) / 3, 16);
+    if (animating) {
+        turn_step = (turn_step * ACTIVE_MOTION_MS + TURN_REFERENCE_MS / 2) / TURN_REFERENCE_MS;
+    }
+    pose.yaw = (pet.pose.yaw + LV_CLAMP(-turn_step, turn, turn_step) + 540) % 360 - 180;
+    const blob_face_t face = expression_at(expression, now, direct_gaze);
     if (period != motion_period) {
         motion_period = period;
         lv_timer_set_period(timer, period);
@@ -1182,6 +1185,10 @@ static void wander(lv_timer_t *timer)
     draw_pet(pose, face);
     if (care.action == CARE_FEED) {
         draw_dew(pose.scoop, now);
+    }
+    if (animating) {
+        // Present the dirty regions from this update in the same LVGL pass.
+        lv_timer_ready(refresh_timer);
     }
 }
 

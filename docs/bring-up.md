@@ -148,17 +148,32 @@ It changes the styles and colors of all six parts, exercises Base, Default, Appl
 
 ## Emulator latency and frame delivery
 
-The pet renderer draws at display scale for sprites at or below 1×. Moving sprites use native RGB565 with a separate 8-bit alpha plane, which stores each pixel in three bytes and preserves transparency. LVGL handles near-edge enlargement so stretched poses keep their margins. The intro updates every 45 ms, a rolling ball every 24 ms, and a walking or chasing pet every 25 ms. The local preview discards snapshots taken during a partial display update.
+The pet renderer draws at display scale for sprites at or below 1×. Moving sprites use native RGB565 with a separate 8-bit alpha plane, which stores each pixel in three bytes and preserves transparency. LVGL handles near-edge enlargement so stretched poses keep their margins. Walking and a live ball rally request an update every 14 ms, followed by a refresh of the changed regions. The intro updates every 45 ms.
 
-From `firmware/`, run `node sim/frame_pacing.mjs "$rom"` to measure changing, completed frames during the splash, a guided walk, and a beach-ball rally. The test prints both virtual and local WebSocket wall-clock measurements. The simulator sends a sample about every 20 emulated milliseconds. The measured rally follows the same scripted inputs and uses normal gameplay randomness.
+From `firmware/`, run `node sim/frame_pacing.mjs "$rom"` to measure changing, completed preview frames during the splash, a guided walk, and a beach-ball rally. The test prints both virtual and local WebSocket wall-clock measurements. The preview samples at 50 Hz in emulated time and discards snapshots taken during a partial display update.
 
-The touch check measures 24 Care toggles from release to the first completed frame showing the change. Its emulated p95 limit is 60 ms. Host speed and WebSocket delivery affect the wall-clock measurements. Physical touch and display timing still needs a board measurement.
+With the ESP-IDF environment active, run `node sim/frame_pacing.mjs "$rom" --lcd-rate` to measure the emulated LCD. It uses the simulator build's ELF and timestamps the firmware's frame marker after the display queue drains. The average counts all completed updates across the full walking and rally measurement windows. The splash is reported on its own.
+
+### Measured display performance
+
+The local run used esp32sim 0.4.0 on an Apple silicon Mac. Walking and play completed 209 LCD updates over 3.24 emulated seconds, averaging **64.5 FPS**. The same scripted windows averaged 40.4 FPS on baseline commit `d5ab197`.
+
+| Phase | Completed LCD updates per emulated second |
+| --- | ---: |
+| Walking | 65.5 |
+| Ball outbound | 59.1 |
+| Ball chase | 61.8 |
+| Ball return | 70.5 |
+| **Walking and play average** | **64.5** |
+| Splash | 22.2 |
+
+The touch check measures 24 Care toggles from release to the first completed frame showing the change. It measured **60 ms p95** in emulated time, up from 40 ms on the baseline and equal to the CI limit. The touch workload used 922 million profiled instructions over 13 emulated seconds. Host speed and WebSocket delivery affect wall-clock measurements. Physical touch latency and display timing still need board measurements.
 
 ## Continuous integration
 
-GitHub Actions builds the standard board and simulator firmware with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. Browser wall-clock timing varies with the host, so the latency gate uses the emulator clock. The workflow also builds the linked board and simulator firmware and runs the docked-visit test.
+GitHub Actions builds the standard board and simulator firmware with compiler caching and runs the simulator checks on pull requests and pushes to `main`. It requires an average of at least 60 completed LCD updates per emulated second across the measured walking and rally windows. It also gates 24 Care toggles at 60 ms p95 in emulated time and caps CPU work at 1.05 billion profiled instructions over 13 emulated seconds. The workflow builds the linked board and simulator firmware and runs the docked-visit test. [Firmware workflow](../.github/workflows/ci.yml)
 
-The standard board and simulator builds each have a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs smoke and voice scenarios with saved pets. The voice test feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both scenarios check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The frame pacing check catches drops in completed preview frames during movement. A separate scenario starts with blank flash and verifies creation, restart, and name tag tracking. The workflow uploads emulator logs, budget measurements, and screenshots.
+The standard board and simulator builds each have a 1,200 KiB app image budget and a 248 KiB static DIRAM budget. CI runs smoke and voice scenarios with saved pets. The voice test feeds recorded speech to the simulated mic, releases **AI**, and checks the pet's response in Lagoon. Both scenarios check headroom for the internal heap, PSRAM, the largest DMA-capable block, and the main, LVGL, and audio task stacks. The preview pacing check catches gaps in completed browser frames during movement. A separate scenario starts with blank flash and verifies creation, restart, and name tag tracking. The `emulator-reports` artifact includes `lcd-rate.txt` and `lcd-rate.log` alongside the preview pacing reports, budget measurements, and screenshots.
 
 After building both variants, run the same checks locally from `firmware/` with Node.js 22+ and the ESP-IDF environment active.
 
@@ -169,6 +184,7 @@ sh sim/smoke.sh "$rom"
 python sim/check_budgets.py
 node sim/first_run.mjs "$rom"
 node sim/frame_pacing.mjs "$rom"
+node sim/frame_pacing.mjs "$rom" --lcd-rate
 ```
 
 Install the relay in a Python 3.13 environment, then run the voice check from `firmware/` with the ESP-IDF environment still active. [Relay setup](../README.md#install-the-voice-relay)

@@ -130,6 +130,12 @@ jobs:
         working-directory: firmware
         run: node sim/frame_pacing.mjs "$AEROCUB_ROM" | tee build/sim/frame-pacing.txt
 
+      - name: Check 60 FPS at the emulated LCD
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          node sim/frame_pacing.mjs "$AEROCUB_ROM" --lcd-rate | tee build/sim/lcd-rate.txt
+
       - name: Check pet expressions, part geometry, and care rendering
         working-directory: firmware
         run: |
@@ -179,6 +185,8 @@ jobs:
             firmware/build/sim/first-run-screen.png
             firmware/build/sim/frame-pacing.log
             firmware/build/sim/frame-pacing.txt
+            firmware/build/sim/lcd-rate.log
+            firmware/build/sim/lcd-rate.txt
             firmware/build/sim/first-run-walk-*.rgb565
             firmware/build/sim/screen.png
             firmware/build/sim/voice.log
