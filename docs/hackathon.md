@@ -8,6 +8,13 @@
 
 The standard firmware already captures push-to-talk audio and accepts a turn ID and a one-letter topic over USB. The offline Python relay recognizes the question. The board uses its current care values to answer on screen. The rebuilt simulator passed the offline voice check at `021def9`: the recorded question “Where are you?” produced the on-screen answer “I'm in Lagoon.” The remaining integration is to send the board's audio through Agora and use the result in that same interaction. [Board I/O](../firmware/main/board_io.c) · [Pet replies](../firmware/main/main.c) · [Offline relay](../server/voice.py) · [Voice fixture](../firmware/sim/voice.sh)
 
+**The Agora SDK integration is written but not connected or tested.** As of `834cc5a`:
+
+- **Code in place:** `AgoraVoice` starts a Conversational AI agent session with `agora-agents` 2.15.0. It loads the RTC (`agora-rtc-sdk-ng` 4.24.10) and Signaling (`agora-rtm-sdk` 2.3.0) Web SDKs in a headless Chromium page. It sends board PCM into the RTC channel and reads the final user transcript back through Signaling. [Agora client](../server/agora_voice.py) · [Browser audio bridge](../server/agora-audio.js)
+- **Not wired in:** `voice.py` never calls `open_agora()`, so every turn still uses PocketSphinx. Task 3 adds the switch.
+- **No firmware SDK:** the board has no Agora code. It sends audio over USB, and the laptop relay carries it to Agora.
+- **Never run:** nothing shows the Agora path has run against the cloud. Each checkout needs `npm ci` and `pip install -r agora-requirements.txt` in `server/`, plus `server/.env` written by the Agora CLI below.
+
 The **Aerocub** Agora project has RTC, Signaling and Conversational AI enabled. This checkout is bound to it. For another authorized teammate with a signed-in CLI, run these commands from the checkout root. The server environment and CLI binding are git-ignored. Only the server will need the App Certificate. [Agora CLI](https://github.com/AgoraIO/cli#repo-local-binding)
 
 ```sh

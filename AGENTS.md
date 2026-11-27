@@ -10,6 +10,15 @@ Shared instructions for agents working on Aerocub. Read this before changing the
 
 **Track and deadline.** Aerocub is preparing for **Best Innovation**. Build time is 11:00–15:30 on 28 November 2026 in Kuala Lumpur (MYT, UTC+8), with lunch 12:00–13:00. Submit by **15:30**. Prioritize one working Agora voice interaction on the physical pet and capture it for the two-minute submission video. [Hackathon task queue](docs/hackathon.md) · [Participant handbook, pp. 10–13](https://www.canva.com/design/DAHaZPA1tVw/9AQni-Er5oBlhfzI521caQ/view#10)
 
+**Submission requirements:**
+
+- **Build:** use the ESP-Mosaico with Agora Conversational AI and/or RTC.
+- **Artifacts:** submit the repository revision, a README with the exact run command, a video of at most **2:00**, an architecture overview of the demonstrated path, and an explanation of what Agora contributes. Label emulator evidence and unfinished features.
+- **Judging:** first-round judges have about 3 minutes 15 seconds per entry and do not run the code. The video must show the user, the real board and the interaction.
+- **Scorecard (all tracks):** Physical AI and technical execution 25%. Agora integration, reliability, originality, real-world value and presentation 15% each.
+- **Track:** select exactly one track. It locks at the deadline. The other tracks don't fit Aerocub: Social Impact needs a demonstrated community or environmental benefit, and Best Human-AI Experience asks for shop-inspection findings with photo evidence.
+- **Finals, if shortlisted:** a three-minute live pitch with the board demo, then two minutes of Q&A.
+
 ## Hardware: ESP-Mosaico (CoreBoard V1.0)
 
 Check the silkscreen for the board revision; the docs go up to V1.2.
