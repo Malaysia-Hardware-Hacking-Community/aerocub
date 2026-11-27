@@ -1,0 +1,8 @@
+{
+  "name": "aerocub-voice-relay",
+  "private": true,
+  "dependencies": {
+    "agora-rtc-sdk-ng": "4.24.10",
+    "agora-rtm-sdk": "2.3.0"
+  }
+}

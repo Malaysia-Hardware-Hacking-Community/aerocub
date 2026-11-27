@@ -1,6 +1,7 @@
 .DS_Store
 .env
 .env.*
+/.agora/
 __pycache__/
 .venv/
 .egm/
@@ -11,3 +12,5 @@ __pycache__/
 /firmware/sdkconfig
 /firmware/sdkconfig.old
 /firmware/sdkconfig.defaults.local
+
+/server/node_modules/

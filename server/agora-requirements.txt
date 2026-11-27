@@ -1,0 +1,4 @@
+-r voice-requirements.txt
+agora-agents==2.15.0
+playwright==1.62.0
+python-dotenv>=1,<2
