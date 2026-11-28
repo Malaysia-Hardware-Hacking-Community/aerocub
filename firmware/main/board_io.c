@@ -1,4 +1,5 @@
 #include "board_io.h"
+#include "pet_sfx.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -35,7 +36,7 @@ enum {
 };
 
 static const char *TAG = "aerocub_io";
-static atomic_uint presses;
+static atomic_uint presses, pending_sfx;
 static atomic_bool ai_held, audio_busy;
 static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
@@ -328,21 +329,90 @@ static void check_audio(int16_t *clip, int bytes)
     }
 }
 
+static void play_sfx(pet_sfx_t sfx)
+{
+    const unsigned duration_ms = pet_sfx_duration_ms(sfx);
+    if (!duration_ms || atomic_load(&ai_held) || atomic_load(&audio_busy) ||
+        atomic_load(&waiting_turn)) {
+        return;
+    }
+    enum {
+        SFX_CHUNK_FRAMES = BSP_AUDIO_DEFAULT_SAMPLE_RATE / 50,
+        SFX_CHUNK_SAMPLES = SFX_CHUNK_FRAMES * BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    const size_t chunk_bytes = SFX_CHUNK_SAMPLES * sizeof(int16_t);
+    int16_t *chunk = heap_caps_malloc(chunk_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!chunk) {
+        return;
+    }
+    const UBaseType_t prev_priority = uxTaskPriorityGet(NULL);
+    if (prev_priority > 1) {
+        vTaskPrioritySet(NULL, 1);
+    }
+    esp_codec_dev_sample_info_t format = {
+        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
+        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
+    if (speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK) {
+        esp_codec_dev_set_out_vol(speaker, 45);
+        const unsigned total_frames =
+            (unsigned)((uint64_t)duration_ms * BSP_AUDIO_DEFAULT_SAMPLE_RATE / 1000U);
+        bool aborted = false;
+        for (unsigned pos = 0; pos < total_frames; pos += SFX_CHUNK_FRAMES) {
+            if (atomic_load(&ai_held) || atomic_load(&audio_busy)) {
+                aborted = true;
+                break;
+            }
+            const unsigned n =
+                total_frames - pos < SFX_CHUNK_FRAMES ? total_frames - pos : SFX_CHUNK_FRAMES;
+            pet_sfx_render(sfx, chunk, pos, n, BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+                           BSP_AUDIO_DEFAULT_CHANNELS);
+            if (n < SFX_CHUNK_FRAMES) {
+                memset(chunk + (size_t)n * BSP_AUDIO_DEFAULT_CHANNELS, 0,
+                       (size_t)(SFX_CHUNK_FRAMES - n) * BSP_AUDIO_DEFAULT_CHANNELS * sizeof(*chunk));
+            }
+            if (esp_codec_dev_write(speaker, chunk, chunk_bytes) != ESP_CODEC_DEV_OK) {
+                aborted = true;
+                break;
+            }
+        }
+        if (!aborted) {
+            memset(chunk, 0, chunk_bytes);
+            esp_codec_dev_write(speaker, chunk, chunk_bytes);
+            // Allow the queued tail to leave the I2S DMA buffer before closing the codec.
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
+        esp_codec_dev_close(speaker);
+    }
+    vTaskPrioritySet(NULL, prev_priority);
+    heap_caps_free(chunk);
+}
+
 static void audio_worker(void *context)
 {
     (void)context;
 #if AEROCUB_LOCAL_VOICE
     const int local_samples = speech_init(VOICE_SAMPLE_RATE / 4);
 #endif
+    TickType_t last_snapshot = xTaskGetTickCount();
 
     for (;;) {
-        const bool pressed = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
+        const bool notified = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000)) != 0;
         const uint32_t lease = atomic_load(&relay_until);
         const bool use_relay = lease && before_deadline(lease);
-        if (!pressed) {
-            // Idle state updates let the relay start the next agent session with current care values.
-            // This task also writes the audio packets, so the line never interleaves with them.
-            if (use_relay) {
+        if (!atomic_load(&audio_busy)) {
+            const pet_sfx_t sfx = (pet_sfx_t)atomic_exchange(&pending_sfx, PET_SFX_NONE);
+            if (sfx != PET_SFX_NONE) {
+                play_sfx(sfx);
+            }
+            const TickType_t now = xTaskGetTickCount();
+            if ((!notified || now - last_snapshot >= pdMS_TO_TICKS(2000)) &&
+                use_relay && !atomic_load(&audio_busy)) {
+                last_snapshot = now;
+                // Idle state updates let the relay start the next agent session with current care values.
+                // This task also writes the audio packets, so the line never interleaves with them.
                 char line[VOICE_SNAPSHOT_MAX + 5] = "@S ";
                 taskENTER_CRITICAL(&snapshot_lock);
                 memcpy(line + 3, snapshot, sizeof(snapshot));
@@ -353,7 +423,10 @@ static void audio_worker(void *context)
                     voice_write(line, length + 1);
                 }
             }
-            continue;
+            if (!atomic_load(&audio_busy)) {
+                continue;
+            }
+            ulTaskNotifyTake(pdTRUE, 0);
         }
         int samples = use_relay ? VOICE_CAPTURE_SAMPLES : AUDIO_SAMPLES;
 #if AEROCUB_LOCAL_VOICE
@@ -397,6 +470,21 @@ static void audio_worker(void *context)
         ESP_LOGI(TAG, "budget: audio_stack=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
     }
+}
+
+void pet_sfx_play(pet_sfx_t sfx)
+{
+#if CONFIG_AEROCUB_SIMULATOR
+    // Keep emulator frame-pacing and CPU instruction budgets deterministic.
+    (void)sfx;
+#else
+    if (!audio_task || sfx == PET_SFX_NONE || atomic_load(&ai_held) ||
+        atomic_load(&audio_busy) || atomic_load(&waiting_turn)) {
+        return;
+    }
+    atomic_store(&pending_sfx, (unsigned)sfx);
+    xTaskNotifyGive(audio_task);
+#endif
 }
 
 static void button_pressed(void *button, void *context)
