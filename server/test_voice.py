@@ -1,9 +1,10 @@
 """Pet relay protocol checks with offline, final and missing transcripts."""
 
+import time
 import unittest
 from unittest.mock import Mock
 
-from voice import Relay, recognize_intent
+from voice import Relay, recognize_intent, serve
 
 
 class TestVoice(unittest.TestCase):
@@ -38,6 +39,23 @@ class TestVoice(unittest.TestCase):
         self.assertEqual([call.kwargs["first"] for call in cloud.play.call_args_list], [True, False, False])
         self.assertEqual(responses, ["@R00000002B\n"])
 
+    def test_heartbeat_during_renewal(self):
+        sent = []
+        cloud = Mock(used=False)
+
+        def prepare():
+            if cloud.prepare.call_count == 1:
+                cloud.renew_at = 0  # the first session has already reached its idle limit
+            else:
+                time.sleep(2.5)  # a slow renewal must not starve the board's 4 s relay lease
+                cloud.renew_at = time.monotonic() + 140
+
+        cloud.prepare.side_effect = prepare
+        receives = iter(["", ""])
+        with self.assertRaises(StopIteration):
+            serve(sent.append, lambda: next(receives), cloud)
+        self.assertEqual(cloud.prepare.call_count, 2)
+        self.assertGreaterEqual(sent.count("@V\n"), 3)
 
 if __name__ == "__main__":
     unittest.main()

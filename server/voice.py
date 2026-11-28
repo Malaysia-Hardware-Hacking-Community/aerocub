@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import threading
 import time
 from contextlib import nullcontext
 
@@ -98,22 +99,33 @@ class Relay:
 
 
 def serve(send, receive, cloud=None):
-    relay = Relay(send, None if cloud else offline_recognizer(), cloud)
-    if cloud:
-        cloud.prepare()
-    heartbeat = 0
-    print("Voice relay ready. Hold the AI button while speaking.", flush=True)
-    while True:
-        now = time.monotonic()
-        if now >= heartbeat:
-            send("@V\n")
-            heartbeat = now + 1
-        relay.receive(receive())
-        if cloud and relay.turn is None and time.monotonic() >= cloud.renew_at:
-            print("Idle Agora session ended. Restart the relay to talk again.", flush=True)
-            return
-        if cloud and cloud.used and relay.turn is None:
+    lock = threading.Lock()
+
+    def locked_send(data):
+        with lock:
+            send(data)
+
+    # Heartbeats run on their own thread so the board keeps its 4 s relay lease while a session starts.
+    stopped = threading.Event()
+
+    def heartbeat():
+        while True:
+            locked_send("@V\n")
+            if stopped.wait(1):
+                return
+
+    relay = Relay(locked_send, None if cloud else offline_recognizer(), cloud)
+    threading.Thread(target=heartbeat, daemon=True).start()
+    try:
+        if cloud:
             cloud.prepare()
+        print("Voice relay ready. Hold the AI button while speaking.", flush=True)
+        while True:
+            relay.receive(receive())
+            if cloud and relay.turn is None and (cloud.used or time.monotonic() >= cloud.renew_at):
+                cloud.prepare()
+    finally:
+        stopped.set()
 
 
 def main():
