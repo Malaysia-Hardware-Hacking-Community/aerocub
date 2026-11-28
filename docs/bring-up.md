@@ -76,9 +76,37 @@ npm ci --prefix server --ignore-scripts
 agora project env write server/.env --project Aerocub --template standard --quiet
 ```
 
-In the ignored `server/.env`, set `AGORA_AGENT_ID=466840d6-cafc-4f95-9dbe-865b1eb9214a`. This ID belongs to the saved pet in the **Aerocub** project in Studio Preview. The project App ID and App Certificate stay in that same local file. [Open the agent list](https://console.agora.io/v3/agents)
+Copy [`server/.env.example`](../server/.env.example) if you are not using the CLI. In the ignored `server/.env`, set `AGORA_AGENT_ID=466840d6-cafc-4f95-9dbe-865b1eb9214a`. This ID belongs to the saved pet in the **Aerocub** project in Studio Preview. The project App ID and App Certificate stay in that same local file. [Open the agent list](https://console.agora.io/v3/agents)
 
-Close the serial monitor. Substitute the kit’s actual serial device for `PORT`. Wait for **Agora voice ready** before each push. Hold the AI button for the question, release it and read the reply on the pet. The relay opens a fresh channel for the next push. Ctrl+C ends the session. Restart the command if an unused session reaches its idle limit.
+Close the serial monitor. Substitute the kit’s actual serial device for `PORT`. Wait for **Agora voice ready** before each push. Hold the AI button for the question, release it and read the reply on the pet. The relay opens a fresh channel for the next push and renews an idle session by itself. Ctrl+C ends the session.
+
+#### Let the agent's LLM answer from the pet's state
+
+The board sends its care values with each question and every 2 s while the relay is connected. The relay passes them to the session as `values`. The board first shows its own topic reply, then replaces it with the agent's sentence when one arrives. If the session's state is stale, or the agent sends nothing within 6 s, the local reply stays. The relay starts a new session when a value crosses a reply threshold, for example after **Care → Clean**. Wait for **Agora voice ready** before asking again.
+
+To turn this on, edit the saved agent in Studio Preview. Declare these string variables, all optional: `name`, `home`, `hunger`, `clean`, `happy`, `energy`. Then use them in its instructions, for example:
+
+```text
+You are {{name}}, a small virtual pet living in {{home}} on a handheld device. Right now you are {{hunger}}, {{clean}}, {{happy}} and {{energy}}. Answer the owner's question in first person, in one short friendly sentence of at most 80 characters, using only those facts. No emoji.
+```
+
+The relay prints **Agent has no pet variables, AI replies off** if the agent rejects the values. To check the raw Signaling message names (`user.transcription` and `assistant.transcription` are unconfirmed in Agora's docs), set `AEROCUB_RTM_LOG=1` before the relay command.
+
+#### Use Amazon Bedrock as the LLM
+
+Bedrock is BYOK only, so the AWS credentials live in an Agora secret set, never in this repository. In the Agora console, create a secret set (for example `aerocub`) holding the AWS access key and secret key. In the saved agent, set its LLM to the following, adjusted for your region and model, and save. The relay needs no change. [Agora Bedrock guide](https://docs.agora.io/en/ai/platform/models/llm/amazon)
+
+```json
+{
+  "credential": {"mode": "byok", "fields": {"access_key": "$secrets.aerocub.access_key", "secret_key": "$secrets.aerocub.secret_key"}},
+  "vendor": "amazon",
+  "style": "bedrock",
+  "model": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+  "params": {"region": "us-east-1"}
+}
+```
+
+A missing set or key fails the session start with `UnknownSecretReference` and the relay prints the HTTP error.
 
 ```sh
 .venv/bin/python server/voice.py --serial PORT --agora

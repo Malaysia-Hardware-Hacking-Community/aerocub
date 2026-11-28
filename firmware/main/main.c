@@ -377,6 +377,9 @@ static void answer_voice(char intent, uint32_t now)
             snprintf(place, sizeof(place), "I'm in %s.", current_enclosure()->name);
             reply = place;
             break;
+        case 'T':
+            reply = board_voice_text();
+            break;
         case 'O':
             react(BLOB_ANXIOUS, now);
             reply = "The voice relay timed out.";
@@ -1096,6 +1099,16 @@ static void wander(lv_timer_t *timer)
     }
 #endif
     advance_needs(now);
+    static uint32_t snapshot_at;
+    if (now - snapshot_at >= 1000) {
+        // The relay forwards this with each question so the agent's LLM can answer from the pet's live state.
+        snapshot_at = now;
+        char state[112];
+        snprintf(state, sizeof(state), "hunger=%d;clean=%d;happy=%d;energy=%d;home=%s;name=%s",
+                 care.hunger, care.cleanliness, care.happiness, pet.energy, current_enclosure()->name,
+                 setup.profile.name);
+        board_voice_set_snapshot(state);
+    }
     if (pet.idle_pose != BLOB_NEUTRAL && pet.idle_pose != idle_mood()) {
         pet.idle_pose = BLOB_NEUTRAL;
     }

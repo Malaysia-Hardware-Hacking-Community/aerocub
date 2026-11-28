@@ -14,6 +14,8 @@ void board_io_start(void);
 unsigned board_io_take_presses(void);
 char board_voice_input(char byte);
 bool board_voice_timed_out(void);
+void board_voice_set_snapshot(const char *text);
+const char *board_voice_text(void);
 #if AEROCUB_LOCAL_VOICE
 char board_voice_take_local_reply(void);
 #endif

@@ -14,3 +14,4 @@ __pycache__/
 /firmware/sdkconfig.defaults.local
 
 /server/node_modules/
+!.env.example

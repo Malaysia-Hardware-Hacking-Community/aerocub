@@ -29,6 +29,9 @@ enum {
     VOICE_MAX_PACKETS = 200,
     VOICE_LEASE_MS = 4000,
     VOICE_REPLY_MS = 5000,
+    // The LLM reply may follow the topic reply; accept it for a few seconds after the bubble changes.
+    VOICE_TEXT_MS = 8000,
+    VOICE_SNAPSHOT_MAX = 112,
 };
 
 static const char *TAG = "aerocub_io";
@@ -36,6 +39,11 @@ static atomic_uint presses;
 static atomic_bool ai_held, audio_busy;
 static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
+static portMUX_TYPE snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
+static char snapshot[VOICE_SNAPSHOT_MAX];
+static char voice_text[96];
+static unsigned answered_turn;
+static uint32_t answered_until;
 
 #if AEROCUB_LOCAL_VOICE
 static atomic_uint local_reply;
@@ -51,9 +59,31 @@ static bool before_deadline(uint32_t deadline)
     return (int32_t)(deadline - xTaskGetTickCount()) > 0;
 }
 
+void board_voice_set_snapshot(const char *text)
+{
+    taskENTER_CRITICAL(&snapshot_lock);
+    strlcpy(snapshot, text, sizeof(snapshot));
+    taskEXIT_CRITICAL(&snapshot_lock);
+}
+
+const char *board_voice_text(void)
+{
+    return voice_text;
+}
+
+static bool parse_turn(const char *hex, unsigned *turn)
+{
+    char digits[9];
+    memcpy(digits, hex, 8);
+    digits[8] = '\0';
+    char *end;
+    *turn = strtoul(digits, &end, 16);
+    return end == digits + 8;
+}
+
 char board_voice_input(char byte)
 {
-    static char line[11];
+    static char line[sizeof(voice_text) + 10];
     static size_t length;
     if (byte == '@') {
         length = 1;
@@ -69,17 +99,31 @@ char board_voice_input(char byte)
 #else
             (void)previous;
 #endif
-        } else if (size == sizeof(line) && line[1] == 'R' &&
+        } else if (size == 11 && line[1] == 'R' &&
                    line[10] && strchr("GMNHEPBLU", line[10])) {
             const char intent = line[10];
-            line[10] = '\0';
-            char *end;
-            const unsigned turn = strtoul(line + 2, &end, 16);
+            unsigned turn;
             unsigned pending = atomic_load(&waiting_turn);
-            if (pending && pending == turn && end == line + 10 &&
+            if (parse_turn(line + 2, &turn) && pending && pending == turn &&
                 before_deadline(atomic_load(&reply_until)) &&
                 atomic_compare_exchange_strong(&waiting_turn, &pending, 0)) {
+                answered_turn = turn;
+                answered_until = xTaskGetTickCount() + pdMS_TO_TICKS(VOICE_TEXT_MS);
                 return intent;
+            }
+        } else if (size > 10 && line[1] == 'T') {
+            unsigned turn;
+            if (parse_turn(line + 2, &turn) && answered_turn && turn == answered_turn &&
+                before_deadline(answered_until)) {
+                answered_turn = 0;
+                size_t out = 0;
+                for (size_t i = 10; i < size; i++) {
+                    if (line[i] >= ' ' && line[i] <= '~') {
+                        voice_text[out++] = line[i];
+                    }
+                }
+                voice_text[out] = '\0';
+                return out ? 'T' : 0;
             }
         }
     } else if (length && byte != '\r') {
@@ -131,9 +175,14 @@ static bool capture_voice(int16_t *clip, char *packet)
     if (!mic) {
         return false;
     }
-    char begin[12];
-    snprintf(begin, sizeof(begin), "@B%08" PRIx32 "\n", turn);
-    bool ok = voice_write(begin, sizeof(begin) - 1);
+    char state[VOICE_SNAPSHOT_MAX];
+    taskENTER_CRITICAL(&snapshot_lock);
+    memcpy(state, snapshot, sizeof(state));
+    taskEXIT_CRITICAL(&snapshot_lock);
+    char begin[sizeof(state) + 12];
+    const int length = snprintf(begin, sizeof(begin), state[0] ? "@B%08" PRIx32 " %s\n" : "@B%08" PRIx32 "\n",
+                                turn, state);
+    bool ok = voice_write(begin, length);
     atomic_fetch_or(&presses, BOARD_VOICE_LISTENING);
     packet[0] = '@';
     packet[1] = 'A';
@@ -266,9 +315,25 @@ static void audio_worker(void *context)
 #endif
 
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const bool pressed = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
         const uint32_t lease = atomic_load(&relay_until);
         const bool use_relay = lease && before_deadline(lease);
+        if (!pressed) {
+            // Idle state updates let the relay start the next agent session with current care values.
+            // This task also writes the audio packets, so the line never interleaves with them.
+            if (use_relay) {
+                char line[VOICE_SNAPSHOT_MAX + 5] = "@S ";
+                taskENTER_CRITICAL(&snapshot_lock);
+                memcpy(line + 3, snapshot, sizeof(snapshot));
+                taskEXIT_CRITICAL(&snapshot_lock);
+                const size_t length = strlen(line);
+                line[length] = '\n';
+                if (length > 3) {
+                    voice_write(line, length + 1);
+                }
+            }
+            continue;
+        }
         int samples = use_relay ? VOICE_CAPTURE_SAMPLES : AUDIO_SAMPLES;
 #if AEROCUB_LOCAL_VOICE
         if (!use_relay && local_samples) {
