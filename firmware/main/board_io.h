@@ -11,6 +11,8 @@ enum {
 };
 
 void board_io_start(int output_fd);
+// Plays raw mono 16 kHz int16 PCM from fd on the speaker until the stream ends.
+void board_speaker_play(int fd);
 unsigned board_io_take_presses(void);
 char board_voice_input(char byte);
 bool board_voice_timed_out(void);

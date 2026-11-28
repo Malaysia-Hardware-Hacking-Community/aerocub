@@ -33,6 +33,7 @@ class AgoraVoice:
         self.state = {}
         self.asked = None  # pet words requested for the current session
         self.prepared = None  # pet words the agent actually received
+        self.speaker_host = None  # board IP; its port 3334 plays the agent reply
 
     def session_request(self, path, token, body=None):
         url = f"https://preview.ai.agora.io/conversational-ai/v1/projects/{self.app_id}/sessions{path}"
@@ -118,6 +119,34 @@ class AgoraVoice:
         except BrowserTimeout:
             return None
         return result.json_value()
+
+    def finish_speaking(self):
+        """Stream the agent's voice to the board until it stops talking; the next push replaces it."""
+        import socket
+
+        speaker = None
+        if self.speaker_host:
+            try:
+                speaker = socket.create_connection((self.speaker_host, 3334), timeout=3)
+            except OSError as error:
+                print(f"Board speaker unreachable: {error}", flush=True)
+        try:
+            # The reply may start a few seconds after the transcript; then wait for 1.2 s of quiet.
+            started = time.monotonic()
+            while time.monotonic() < started + 20:
+                pcm = base64.b64decode(self.page.evaluate("takeSpeaker()"))
+                if speaker and pcm:
+                    speaker.sendall(pcm)
+                quiet = self.page.evaluate(
+                    "petVoice.lastLoud ? performance.now() - petVoice.lastLoud > 1200 : null")
+                if quiet or (quiet is None and time.monotonic() > started + 8):
+                    break
+                time.sleep(0.04)
+        except OSError as error:
+            print(f"Board speaker stream stopped: {error}", flush=True)
+        finally:
+            if speaker:
+                speaker.close()
 
     def final_transcript(self):
         from playwright.sync_api import TimeoutError as BrowserTimeout
