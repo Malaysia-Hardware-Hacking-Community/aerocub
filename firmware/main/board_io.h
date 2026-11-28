@@ -12,6 +12,10 @@ enum {
 
 void board_io_start(void);
 unsigned board_io_take_presses(void);
+// Feeds an add-on module key through the same path as the onboard AI and BOOT buttons.
+void board_io_key(unsigned key, bool down);
+// True while the AI button is held or its audio check or voice capture is running.
+bool board_io_ai_active(void);
 char board_voice_input(char byte);
 bool board_voice_timed_out(void);
 void board_voice_set_snapshot(const char *text);

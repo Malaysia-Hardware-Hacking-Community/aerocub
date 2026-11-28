@@ -438,6 +438,20 @@ void board_io_start(void)
     }
 }
 
+void board_io_key(unsigned key, bool down)
+{
+    if (down) {
+        button_pressed(NULL, (void *)(uintptr_t)key);
+    } else if (key == BOARD_AI_PRESSED) {
+        ai_released(NULL, NULL);
+    }
+}
+
+bool board_io_ai_active(void)
+{
+    return atomic_load(&ai_held) || atomic_load(&audio_busy);
+}
+
 unsigned board_io_take_presses(void)
 {
     return atomic_exchange(&presses, 0);

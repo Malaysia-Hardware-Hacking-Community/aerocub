@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
+#include "modules.h"
 #include "pet_profile.h"
 #include "render_math.h"
 #include "sprite_format.h"
@@ -2288,6 +2289,7 @@ void app_main(void)
     shape(setup.screen, 0x124E69, LV_OPA_COVER, 0);
     motion_timer = lv_timer_create(run_setup, SPLASH_FRAME_MS, NULL);
     lv_timer_ready(motion_timer);
+    modules_start();
     bsp_display_unlock();
     board_io_start();
 #if AEROCUB_PET_LINK

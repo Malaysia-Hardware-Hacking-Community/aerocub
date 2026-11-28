@@ -38,9 +38,13 @@ Check the silkscreen for the board revision; the docs go up to V1.2.
 | Battery | 3.7 V 65 mAh Li-ion, BQ27220 fuel gauge at I2C 0x55 | Very small. Battery level can be the pet's "energy" |
 | Radio | Wi-Fi 6 (2.4 GHz), BLE 5.4, 802.15.4 (Thread/Zigbee) | Cloud voice and AI; BLE presence of the owner's phone |
 | Expansion | Left (H2) and right (H1) 2x10 headers; module EEPROMs at I2C 0x50 / 0x51 | Camera is an add-on module in the left slot. There is no onboard camera or light sensor |
+| Interaction module | Right slot (EEPROM 0x51, GPIO39 high). Right-slot GPIOs: KEY_L 11, KEY_R 10 (touch mode, GPIO fallback), PIR 5, light sensor (ADC) 46, IR LED 47, 6x WS2812 on 38. Left-slot equivalents: 13, 12, 4, 53, 48, 15 | KEY_L = second AI push-to-talk, KEY_R = BOOT, PIR = presence, LEDs = listening state |
+| Camera module | Left slot only, OV3640 or SC101IOT DVP sensor. D0-D7 = GPIO16, 15, 33, 4, 14, 12, 18, 13; VSYNC 55, HREF 19, PCLK 17, RESET 53, PWDN 48 (high = sleep), flash LED 34, no XCLK. EEPROM fixed at 0x50; GPIO14 is D4 while streaming | Not used yet; see feature design |
 | USB | USB-C 2.0 HS: power, flash, debug, charging | |
 
 The I2C addresses above are taken. Check this table before you add a sensor.
+
+Module pins come from the `mosaico_module_interact` and `mosaico_module_camera` drivers at the pinned BSP revision. On V1.0 the module I2C bus (SDA GPIO0, SCL GPIO1) is the main I2C0 bus.
 
 Sources: [Espressif user guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide_v1.0.html), [Mosaico guide](https://mosaico.espressif.com/guide), [Wokwi part](https://docs.wokwi.com/parts/board-esp-mosaico).
 

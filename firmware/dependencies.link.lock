@@ -115,7 +115,7 @@ dependencies:
       require: private
       version: '>=4.1'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 0.5.3
   espressif/dhara:
@@ -347,6 +347,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.1.0
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
   espressif/libpng:
     component_hash: 7c9bc5c7b53e3a415855192732a75661b2a8f99ffc37b2dc354484b904d0c53a
     dependencies:
@@ -387,6 +397,105 @@ dependencies:
       path: components/espressif__spi_nand_flash
       type: git
     version: 841f6245850e84ec210ec1818db148e9c3172e4e
+  espressif/touch_button:
+    component_hash: 3325bc081684f047c230e5a781213deaadc167e3364b9e6b8397da1bf4a9e444
+    dependencies:
+    - name: idf
+      version: '>=5.5'
+    - name: espressif/cmake_utilities
+      version: 0.*
+    - name: espressif/button
+      public: true
+      version: ^4
+    - name: espressif/touch_button_sensor
+      public: true
+      version: ^0.3.0
+    source:
+      git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      path: components/touch_button
+      type: git
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    version: 841f6245850e84ec210ec1818db148e9c3172e4e
+  espressif/touch_button_sensor:
+    component_hash: 9d445d8a5f830ed08a31e00e1ce5e2b3d46b0065173ccda9723ab7b779819afd
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/touch_sensor_fsm
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^0.9.0
+    - name: espressif/touch_sensor_lowlevel
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.0.1
+    - name: idf
+      require: private
+      version: '>=5.5'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 0.3.0
+  espressif/touch_sensor_fsm:
+    component_hash: 7151135afb3149dac82f281b1081368a3b54764b8d86c0a2f48ca6c5e1d5a19b
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: idf
+      require: private
+      version: '>=5.5,<6.3'
+    - name: espressif/touch_sensor_lowlevel
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.0.1
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 0.9.1~1
+  espressif/touch_sensor_lowlevel:
+    component_hash: 8adc601d342f5b110cb0a765e15072bec1a17e4f8dba8d009d66c9a14a2e5466
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: idf
+      require: private
+      version: '>=5.5'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 1.0.2
   espressif/zlib:
     component_hash: 93685dbbacd6fd620b2b7bcbfac628c4f1289e64f7a68fc7604e43dec517595e
     dependencies:
@@ -420,6 +529,51 @@ dependencies:
     targets:
     - esp32s31
     version: 841f6245850e84ec210ec1818db148e9c3172e4e
+  mosaico_module_interact:
+    component_hash: 8f7643c53d1c0a9c303d49e3bffe2283df89ee4de69ad1461e03283a3babe393
+    dependencies:
+    - name: idf
+      version: '>=6.2'
+    - git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      name: esp-mosaico-bsp
+      path: components/esp-mosaico-bsp
+      public: true
+      version: 841f6245850e84ec210ec1818db148e9c3172e4e
+    - git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      name: mosaico_module_mgr
+      path: components/mosaico_module_mgr
+      public: true
+      version: 841f6245850e84ec210ec1818db148e9c3172e4e
+    - name: espressif/led_strip
+      version: ^3.0.3
+    - git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      name: espressif/touch_button
+      path: components/touch_button
+      version: 841f6245850e84ec210ec1818db148e9c3172e4e
+    - name: espressif/touch_sensor_lowlevel
+      version: ^1.0.1
+    source:
+      git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      path: components/mosaico_module_interact
+      type: git
+    targets:
+    - esp32s31
+    version: 841f6245850e84ec210ec1818db148e9c3172e4e
+  mosaico_module_mgr:
+    component_hash: 44c4a6185b0ff3a6bdff5672337f7e5c73836e7340643e1896709c04322ceeea
+    dependencies:
+    - git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      name: esp-mosaico-bsp
+      path: components/esp-mosaico-bsp
+      public: true
+      version: 841f6245850e84ec210ec1818db148e9c3172e4e
+    source:
+      git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+      path: components/mosaico_module_mgr
+      type: git
+    targets:
+    - esp32s31
+    version: 841f6245850e84ec210ec1818db148e9c3172e4e
   mosaico_peer_link:
     component_hash: 0e6767971e2df9e9b34268f180353f25a4e88a3dda7563f8cd57ce25bf653b73
     dependencies:
@@ -440,7 +594,8 @@ direct_dependencies:
 - esp-mosaico-bsp
 - espressif/esp_new_jpeg
 - lvgl/lvgl
+- mosaico_module_interact
 - mosaico_peer_link
-manifest_hash: a3f446936f7f49d8c6c91eec841416295aad43ef3fca928f04a0b27f663ef715
+manifest_hash: 7c0fb8e7d6d00041f95f78667edebdddff979602a0186fa4f8f8552b7c7a3290
 target: esp32s31
 version: 3.0.0
