@@ -1,0 +1,14 @@
+{
+  "schema": "mosaico-ideas/project-release/1",
+  "project": {"title": "Aerocub", "content_type": "software", "category_id": 29, "boards": [], "tags": ["pet", "voice", "agora"],
+    "external_links": [{"label": "Source code", "url": "https://github.com/Malaysia-Hardware-Hacking-Community/aerocub", "platform": "github"}]},
+  "firmware": "build/aerocub-system-update.irisfw",
+  "website": {"readme": "IDEA.md", "covers": ["assets/cover.png"], "resources": [], "attachments": []},
+  "device": {
+    "default_locale": "en",
+    "presentations": {
+      "zh-CN": {"name": "Aerocub", "description": "A virtual pet that lives on ESP-Mosaico. Touch, feed and talk to it.", "font": "assets/DejaVuSans.ttf", "icon": "assets/icon.png"},
+      "en": {"name": "Aerocub", "description": "A virtual pet that lives on ESP-Mosaico. Touch, feed and talk to it.", "font": "assets/DejaVuSans.ttf", "icon": "assets/icon.png"}
+    }
+  }
+}
