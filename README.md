@@ -4,6 +4,19 @@
 
 Built for the Physical AI Hackathon Malaysia 2026. Create your pet in 3D, choose its home, and watch it explore, rest, and react to your care. Ask about its mood, needs, or habitat and it answers in a thought bubble.
 
+## Best Innovation submission
+
+Aerocub is a pocket pet for people who enjoy short care routines. Play changes how dirty it gets. Ask “Do you need a bath?” and the pet checks its cleanliness. Touch **Care → Clean** and the same question gets a different answer. [Demo video](docs/aerocub-demo.mp4) · [Event checklist](docs/hackathon.md)
+
+The pet captures the question on push-to-talk. A laptop connected over USB publishes those microphone samples to Agora RTC. The saved **Aerocub** agent transcribes the player, and Agora Signaling returns the final transcript. The relay sends the question topic back to the board. The firmware chooses the reply using its current care values and draws it in a thought bubble. [Agent in Studio Preview](https://console.agora.io/v3/agents) · [Run the live relay](docs/bring-up.md#use-the-saved-agora-agent)
+
+```text
+Pet microphone → USB relay → Agora RTC → saved Aerocub agent
+Pet screen ← pet state + question topic ← USB relay ← Agora Signaling
+```
+
+The demo footage uses the ESP-Mosaico emulator with a live Agora connection. The event kit is needed to verify the physical microphone, touch and USB connection. On the standard build, local care works with the network disconnected. The optional on-device speech build also recognizes supported questions offline. [Offline voice profile](docs/bring-up.md#recognize-commands-on-the-board)
+
 <p align="center">
   <img src="docs/splash.gif" width="400" alt="Clear bubbles rise from a sunlit Meadow pond. The largest catches a glint as the Aerocub wordmark blooms into view.">
 </p>

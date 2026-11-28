@@ -157,6 +157,7 @@ jobs:
           AEROCUB_VOICE_PYTHON: ${{ steps.voice-python.outputs.python-path }}
         run: |
           "$AEROCUB_VOICE_PYTHON" -m pip install --only-binary=:all: --no-deps -r ../server/voice-requirements.txt
+          "$AEROCUB_VOICE_PYTHON" -m unittest discover -s ../server -p test_voice.py
           sh sim/voice.sh "$AEROCUB_ROM"
           . "$IDF_PATH/export.sh"
           python sim/check_budgets.py --voice | tee build/sim/voice-budgets.txt
