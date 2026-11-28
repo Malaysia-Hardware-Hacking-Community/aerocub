@@ -64,6 +64,32 @@ Install the relay’s Python environment from the repository root. Close the ser
 
 If you're reusing an older hardware `sdkconfig`, select **USB Serial/JTAG Controller** under **Component config → ESP-STDIO → Channel for console output**, then rebuild and flash. The simulator uses its UART console.
 
+### Use the saved Agora agent
+
+Flash the standard firmware. On the laptop, use Python 3.13, Node.js with npm and an Agora CLI account that can access the **Aerocub** project. From the repo root:
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r server/agora-requirements.txt
+.venv/bin/python -m playwright install chromium
+npm ci --prefix server --ignore-scripts
+agora project env write server/.env --project Aerocub --template standard --quiet
+```
+
+In the ignored `server/.env`, set `AGORA_AGENT_ID=466840d6-cafc-4f95-9dbe-865b1eb9214a`. This ID belongs to the saved pet in the **Aerocub** project in Studio Preview. The project App ID and App Certificate stay in that same local file. [Open the agent list](https://console.agora.io/v3/agents)
+
+Close the serial monitor. Substitute the kit’s actual serial device for `PORT`. Wait for **Agora voice ready** before each push. Hold the AI button for the question, release it and read the reply on the pet. The relay opens a fresh channel for the next push. Ctrl+C ends the session. Restart the command if an unused session reaches its idle limit.
+
+```sh
+.venv/bin/python server/voice.py --serial PORT --agora
+```
+
+For the live simulator check, build the simulator image first, put `esp32sim-s31` on PATH and substitute your ROM path below. This command uses a metered agent session. The fixture asks where the pet lives and verifies its Lagoon reply. To run the offline regression, omit `--agora`.
+
+```sh
+AEROCUB_VOICE_PYTHON="$PWD/.venv/bin/python" sh firmware/sim/voice.sh /path/to/esp32s31_rev0_rom.elf --agora
+```
+
 ## Let two pets visit
 
 Build and flash the linked profile on both ESP-Mosaico kits. Use the flash command so ESP-IDF also writes the linked profile’s partition table.

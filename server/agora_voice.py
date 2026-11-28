@@ -3,9 +3,12 @@
 import base64
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import time
 import uuid
 
-from agora_agent import Agent, Agora, Area, DeepgramSTT, OpenAI, OpenAITTS, generate_client_token
+import httpx
+from agora_agent import Agent, Agora, Area, generate_client_token
+from agora_agent.agentkit.token import generate_convo_ai_token
 from dotenv import dotenv_values
 from playwright.sync_api import sync_playwright
 
@@ -16,18 +19,22 @@ AGENT = 102
 
 
 class AgoraVoice:
-    def __init__(self, browser, app_id, certificate):
+    def __init__(self, browser, app_id, certificate, agent_id, studio):
         self.browser = browser
         self.app_id = app_id
         self.certificate = certificate
-        client = Agora(area=Area.AP, app_id=app_id, app_certificate=certificate)
-        self.agent = (Agent(client=client)
-                      .with_stt(DeepgramSTT(model="nova-3", language="en-US"))
-                      .with_llm(OpenAI(model="gpt-4o-mini"))
-                      .with_tts(OpenAITTS(model="tts-1", voice="alloy"))
-                      .with_advanced_features({"enable_rtm": True}))
+        self.agent_id = agent_id
+        self.studio = studio
         self.turn = ExitStack()
         self.page = None
+
+    def session_request(self, path, token, body=None):
+        url = f"https://preview.ai.agora.io/conversational-ai/v1/projects/{self.app_id}/sessions{path}"
+        response = httpx.post(url, headers={"Authorization": "agora token=" + token},
+                              json=body, timeout=10)
+        if not response.is_success:
+            raise RuntimeError(f"Agora session request returned HTTP {response.status_code}")
+        return response.json()
 
     def prepare(self):
         # Each question gets a new channel so a late transcript can never answer another push.
@@ -45,20 +52,43 @@ class AgoraVoice:
         page.evaluate("args => joinVoice(args)", {
             "appId": self.app_id, "token": token, "channel": channel, "uid": USER, "agentUid": AGENT,
         })
-        session = self.agent.create_session(channel=channel, agent_uid=str(AGENT),
-                                            remote_uids=[str(USER)], name=channel,
-                                            idle_timeout=20, expires_in=300)
-        session.start()
-        self.turn.callback(session.stop)
+        self.start_session(channel)
         page.wait_for_function("uid => petVoice.rtc.remoteUsers.some(u => u.uid === uid)",
                                arg=AGENT, timeout=15000)
         self.page = page
+        self.used = False
+        self.renew_at = time.monotonic() + 140
         print("Agora voice ready (live RTC + Signaling).", flush=True)
 
-    def __call__(self, pcm):
+    def start_session(self, channel):
+        if self.studio == "classic":
+            client = Agora(area=Area.AP, app_id=self.app_id, app_certificate=self.certificate)
+            agent = Agent(client=client).with_advanced_features({"enable_rtm": True})
+            session = agent.create_session(channel=channel, name=channel, agent_uid=str(AGENT),
+                                           remote_uids=[str(USER)], pipeline_id=self.agent_id,
+                                           idle_timeout=20, expires_in=300)
+            session.start()
+            self.turn.callback(session.stop)
+            return
+        agent_token = generate_convo_ai_token(self.app_id, self.certificate, channel, AGENT, token_expire=300)
+        started = self.session_request("", agent_token, {
+            "agent_id": self.agent_id,
+            "transport": {"type": "rtc", "channel": channel, "token": agent_token,
+                          "uid": str(AGENT), "subscribe_uids": [str(USER)]},
+            "lifecycle": {"idle_timeout_ms": 20000, "max_duration_ms": 180000},
+            "data_policy": {"retention": "none"},
+        })
+        self.turn.callback(self.session_request, "/" + started["agent_session_id"] + "/stop", agent_token)
+
+    def play(self, pcm, *, first):
+        if first and self.used:
+            self.prepare()
+        self.used = True
+        self.page.evaluate("clip => playBoardAudio(clip)", base64.b64encode(pcm).decode("ascii"))
+
+    def final_transcript(self):
         from playwright.sync_api import TimeoutError as BrowserTimeout
 
-        self.page.evaluate("clip => playBoardAudio(clip)", base64.b64encode(pcm).decode("ascii"))
         try:
             result = self.page.wait_for_function("() => petVoice.finalText", timeout=4300)
         except BrowserTimeout:
@@ -67,14 +97,17 @@ class AgoraVoice:
 
 
 @contextmanager
-def open_agora():
+def open_agora(studio="preview"):
     config = dotenv_values(ROOT / ".env")
     if not all(config.get(key) for key in ("AGORA_APP_ID", "AGORA_APP_CERTIFICATE")):
         raise ValueError("Bind the project with agora project env write server/.env --project Aerocub")
+    key = "AGORA_CLASSIC_PIPELINE_ID" if studio == "classic" else "AGORA_AGENT_ID"
+    if not config.get(key):
+        raise ValueError(f"Set {key} to the saved {studio} pet agent in server/.env")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         try:
-            voice = AgoraVoice(browser, config["AGORA_APP_ID"], config["AGORA_APP_CERTIFICATE"])
+            voice = AgoraVoice(browser, config["AGORA_APP_ID"], config["AGORA_APP_CERTIFICATE"], config[key], studio)
             with voice.turn:
                 yield voice
         finally:

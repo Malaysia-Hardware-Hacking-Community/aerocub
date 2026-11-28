@@ -144,7 +144,9 @@ The firmware uses Espressif’s magnetic classifier and session handshake. A ded
 
 The optional board build uses ESP-SR MultiNet7 to recognize configured English phrases on the ESP32-S31. The USB PocketSphinx relay provides the same pet topics and runs in the emulator. Both paths send a recognized topic to the firmware, which selects a reply from live pet state and displays it in the thought bubble. The CI voice test exercises the relay path from an I2S microphone fixture to the displayed reply. [Voice setup](bring-up.md#talk-to-the-pet)
 
-The following behavior and targets apply to the planned cloud conversation and audio playback.
+The hackathon relay now sends board microphone audio through Agora RTC to the saved Aerocub agent. It maps the final user transcript from Signaling to a topic and sends it back to the board. The existing firmware still owns the displayed answer. [Run the saved agent](bring-up.md#use-the-saved-agora-agent)
+
+The following behavior and targets apply to future free-form conversation and spoken playback.
 
 - Press starts a half-duplex turn and immediately shows **Listening**. Release or a ten-second hold ends capture and shows **Thinking**. First received audio starts **Speaking**. Ignore new presses during thinking or playback. Successful playback returns to idle. Disconnect or five seconds without a response shows **Offline** with a local reaction. Keep a session warm during the demo to avoid paying connection setup latency on each press.
 - Verify that the Agora transport SDK links on the S31 and can stream both ways before selecting it for the board. The published ESP32 reference demonstrates S3 support. If S31 transport is unavailable, prove a laptop relay that carries board audio into Agora through a supported client. Keep provider credentials on the relay or service, and give the board a short-lived session token. Configure Agora’s Bedrock integration and keep raw audio and conversation logs out of persistent pet memory. [Agora ESP32 reference](https://github.com/AgoraIO-Community/ag-iot-callkit-esp32-demo) · [Agora’s Bedrock integration](https://docs.agora.io/en/ai/platform/models/llm/amazon)

@@ -7,7 +7,7 @@ async function joinVoice({appId, token, channel, uid, agentUid}) {
   await context.resume();
   const output = context.createMediaStreamDestination();
   const track = AgoraRTC.createCustomAudioTrack({mediaStreamTrack: output.stream.getAudioTracks()[0]});
-  window.petVoice = {rtc, context, output, finalText: "", listening: false};
+  window.petVoice = {rtc, context, output, finalText: "", listening: false, nextSample: 0};
   rtm.addEventListener("message", event => {
     if (!petVoice.listening || String(event.publisher) !== String(agentUid)) return;
     let data;
@@ -37,6 +37,8 @@ function playBoardAudio(encoded) {
   const source = context.createBufferSource();
   source.buffer = buffer;
   source.connect(output);
-  source.start();
+  const start = Math.max(context.currentTime, petVoice.nextSample);
+  source.start(start);
+  petVoice.nextSample = start + buffer.duration;
   petVoice.listening = true;
 }
