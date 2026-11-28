@@ -7,7 +7,7 @@ async function joinVoice({appId, token, channel, uid, agentUid}) {
   await context.resume();
   const output = context.createMediaStreamDestination();
   const track = AgoraRTC.createCustomAudioTrack({mediaStreamTrack: output.stream.getAudioTracks()[0]});
-  window.petVoice = {rtc, context, output, finalText: "", listening: false, nextSample: 0};
+  window.petVoice = {rtc, context, output, finalText: "", agentText: "", listening: false, nextSample: 0};
   rtm.addEventListener("message", event => {
     if (!petVoice.listening || String(event.publisher) !== String(agentUid)) return;
     let data;
@@ -17,9 +17,12 @@ async function joinVoice({appId, token, channel, uid, agentUid}) {
     } catch {
       return;
     }
-    if (data?.object === "user.transcription" && data.final === true && typeof data.text === "string") {
-      petVoice.finalText = data.text.trim();
-    }
+    console.log("rtm " + JSON.stringify(data));
+    // Raw names are unconfirmed in the docs; run with AEROCUB_RTM_LOG=1 to see them.
+    const done = data?.final === true || data?.turn_status === 1;
+    if (!done || typeof data?.text !== "string") return;
+    if (data.object === "user.transcription") petVoice.finalText = data.text.trim();
+    if (data.object === "assistant.transcription") petVoice.agentText = data.text.trim();
   });
   await rtc.join(appId, channel, token, uid);
   await rtm.login({token});

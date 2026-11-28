@@ -5,6 +5,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from contextlib import nullcontext
 
 
@@ -26,6 +27,42 @@ def recognize_intent(words):
     if "how are you" in words:
         return "M"
     return "U"
+
+
+def parse_state(text):
+    """Turn the board's care snapshot into prompt values; it is untrusted text that reaches the LLM."""
+    state = {}
+    for item in (text or "").split(";"):
+        key, _, value = item.partition("=")
+        if key in ("hunger", "clean", "happy", "energy") and value.isdigit():
+            state[key] = str(min(int(value), 100))
+        elif key in ("home", "name"):
+            state[key] = re.sub(r"[^A-Za-z0-9 '-]", "", value)[:16]
+    return state
+
+
+def describe(state):
+    """Coarse words for the agent prompt, so routine decay doesn't restart the session every minute."""
+    if not all(key in state for key in ("hunger", "clean", "happy", "energy")):
+        return None
+    happy = int(state["happy"])
+    # Thresholds match the firmware's local replies in answer_voice().
+    return {
+        "hunger": "hungry" if int(state["hunger"]) >= 60 else "full",
+        "clean": "dirty" if int(state["clean"]) <= 45 else "clean",
+        "energy": "tired" if int(state["energy"]) <= 24 else "full of energy",
+        "happy": "happy" if happy >= 75 else "okay" if happy >= 40 else "sad",
+        "home": state.get("home") or "its enclosure",
+        "name": state.get("name") or "Aerocub",
+    }
+
+
+def board_text(text, limit=90):
+    """Printable ASCII for the board font, without the protocol's line markers."""
+    text = text.translate(str.maketrans("\u2018\u2019\u201c\u201d\u2013\u2014\u2026", "''\"\"--."))
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = " ".join(text.replace("@", "").split())
+    return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
 
 
 def offline_recognizer():
@@ -62,9 +99,13 @@ class Relay:
             self.record(line.rstrip("\r"))
 
     def record(self, line):
-        begin = re.fullmatch(r"@B([0-9a-f]{8})", line)
+        begin = re.fullmatch(r"@B([0-9a-f]{8})(?: ([ -~]{1,120}))?", line)
         if begin or line == "@X":
             self.turn = begin[1] if begin else None
+            if begin and self.cloud:
+                self.cloud.state = parse_state(begin[2])
+        elif line.startswith("@S ") and self.cloud and self.turn is None:
+            self.cloud.state = parse_state(line[3:123])
             self.pcm.clear()
             self.sent = 0
         elif self.turn is not None and line.startswith("@A") and len(line) == 1282 and len(self.pcm) < 200 * 640:
@@ -92,6 +133,11 @@ class Relay:
                 intent = recognize_intent(words)
                 self.send(f"@R{self.turn}{intent}\n")
                 print(f"Voice intent {intent} ({packets} audio packets)", flush=True)
+                # The local topic reply is already on screen; the agent's own words replace it if they arrive.
+                reply = self.cloud.agent_reply() if self.cloud else None
+                if reply and board_text(reply):
+                    self.send(f"@T{self.turn}{board_text(reply)}\n")
+                    print(f"Agent reply: {board_text(reply)}", flush=True)
             else:
                 print("No final transcript before timeout.", flush=True)
             self.turn = None
@@ -122,7 +168,8 @@ def serve(send, receive, cloud=None):
         print("Voice relay ready. Hold the AI button while speaking.", flush=True)
         while True:
             relay.receive(receive())
-            if cloud and relay.turn is None and (cloud.used or time.monotonic() >= cloud.renew_at):
+            if cloud and relay.turn is None and (cloud.used or time.monotonic() >= cloud.renew_at or
+                                                 describe(cloud.state) != cloud.asked):
                 cloud.prepare()
     finally:
         stopped.set()

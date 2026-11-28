@@ -60,6 +60,14 @@ static void simulator_refresh_done(lv_event_t *event)
 }
 #endif
 
+// The BSP rounds columns only; CO5300 also needs an even start row and row count, or odd-row strips land one line off.
+static void round_rows(lv_event_t *event)
+{
+    lv_area_t *area = lv_event_get_param(event);
+    area->y1 &= ~1;
+    area->y2 |= 1;
+}
+
 static const char *TAG = "aerocub";
 static bool console_ready;
 static lv_timer_t *motion_timer, *refresh_timer;
@@ -376,6 +384,9 @@ static void answer_voice(char intent, uint32_t now)
         case 'L':
             snprintf(place, sizeof(place), "I'm in %s.", current_enclosure()->name);
             reply = place;
+            break;
+        case 'T':
+            reply = board_voice_text();
             break;
         case 'O':
             react(BLOB_ANXIOUS, now);
@@ -1096,6 +1107,16 @@ static void wander(lv_timer_t *timer)
     }
 #endif
     advance_needs(now);
+    static uint32_t snapshot_at;
+    if (now - snapshot_at >= 1000) {
+        // The relay forwards this with each question so the agent's LLM can answer from the pet's live state.
+        snapshot_at = now;
+        char state[112];
+        snprintf(state, sizeof(state), "hunger=%d;clean=%d;happy=%d;energy=%d;home=%s;name=%s",
+                 care.hunger, care.cleanliness, care.happiness, pet.energy, current_enclosure()->name,
+                 setup.profile.name);
+        board_voice_set_snapshot(state);
+    }
     if (pet.idle_pose != BLOB_NEUTRAL && pet.idle_pose != idle_mood()) {
         pet.idle_pose = BLOB_NEUTRAL;
     }
@@ -2252,6 +2273,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Display startup failed");
         return;
     }
+    lv_display_add_event_cb(display, round_rows, LV_EVENT_INVALIDATE_AREA, NULL);
 
 #if CONFIG_AEROCUB_SIMULATOR
     const esp_lv_adapter_draw_bitmap_callbacks_t callbacks = {

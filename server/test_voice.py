@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from voice import Relay, recognize_intent, serve
+from voice import Relay, board_text, describe, parse_state, recognize_intent, serve
 
 
 class TestVoice(unittest.TestCase):
@@ -26,6 +26,7 @@ class TestVoice(unittest.TestCase):
     def test_cloud_stream_and_short_press(self):
         cloud = Mock()
         cloud.final_transcript.return_value = "Do you need a bath?"
+        cloud.agent_reply.return_value = None
         responses = []
         relay = Relay(responses.append, None, cloud)
         packet = "@A" + "ab" * 640 + "\n"
@@ -41,7 +42,7 @@ class TestVoice(unittest.TestCase):
 
     def test_heartbeat_during_renewal(self):
         sent = []
-        cloud = Mock(used=False)
+        cloud = Mock(used=False, state={}, asked=None)
 
         def prepare():
             if cloud.prepare.call_count == 1:
@@ -56,6 +57,29 @@ class TestVoice(unittest.TestCase):
             serve(sent.append, lambda: next(receives), cloud)
         self.assertEqual(cloud.prepare.call_count, 2)
         self.assertGreaterEqual(sent.count("@V\n"), 3)
+
+    def test_agent_reply_follows_topic_reply(self):
+        cloud = Mock(state={})
+        cloud.final_transcript.return_value = "Do you need a bath?"
+        cloud.agent_reply.return_value = "Yes please! I\u2019m a bit muddy @home.\n"
+        responses = []
+        relay = Relay(responses.append, None, cloud)
+        packet = "@A" + "ab" * 640 + "\n"
+        relay.receive("@B0000000a hunger=20;clean=40;happy=75;energy=60;home=Lagoon;name=Bo{{x}}\n" + packet * 12 + "@E\n")
+        self.assertEqual(responses, ["@R0000000aB\n", "@T0000000aYes please! I'm a bit muddy home.\n"])
+        self.assertEqual(cloud.state["name"], "Box")
+        self.assertEqual(describe(cloud.state)["clean"], "dirty")
+
+    def test_idle_state_and_old_firmware(self):
+        cloud = Mock(state={})
+        relay = Relay(Mock(), None, cloud)
+        relay.receive("@S hunger=70;clean=90;happy=30;energy=10;home=Meadow;name=Bo\n")
+        self.assertEqual(describe(cloud.state), {"hunger": "hungry", "clean": "clean", "energy": "tired",
+                                                 "happy": "sad", "home": "Meadow", "name": "Bo"})
+        relay.receive("@B0000000b\n")
+        self.assertIsNone(describe(cloud.state))
+        self.assertEqual(parse_state("hunger=999;clean=x"), {"hunger": "100"})
+        self.assertEqual(len(board_text("a" * 200)), 90)
 
 if __name__ == "__main__":
     unittest.main()

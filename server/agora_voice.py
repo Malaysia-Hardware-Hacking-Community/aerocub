@@ -1,6 +1,7 @@
 """Bounded Agora voice turns using the RTC and Signaling Web SDKs on the relay host."""
 
 import base64
+import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import time
@@ -11,6 +12,8 @@ from agora_agent import Agent, Agora, Area, generate_client_token
 from agora_agent.agentkit.token import generate_convo_ai_token
 from dotenv import dotenv_values
 from playwright.sync_api import sync_playwright
+
+from voice import describe
 
 
 ROOT = Path(__file__).resolve().parent
@@ -27,13 +30,16 @@ class AgoraVoice:
         self.studio = studio
         self.turn = ExitStack()
         self.page = None
+        self.state = {}
+        self.asked = None  # pet words requested for the current session
+        self.prepared = None  # pet words the agent actually received
 
     def session_request(self, path, token, body=None):
         url = f"https://preview.ai.agora.io/conversational-ai/v1/projects/{self.app_id}/sessions{path}"
         response = httpx.post(url, headers={"Authorization": "agora token=" + token},
                               json=body, timeout=10)
         if not response.is_success:
-            raise RuntimeError(f"Agora session request returned HTTP {response.status_code}")
+            raise RuntimeError(f"Agora session request returned HTTP {response.status_code}: {response.text[:300]}")
         return response.json()
 
     def prepare(self):
@@ -42,6 +48,8 @@ class AgoraVoice:
         channel = "aerocub-" + uuid.uuid4().hex[:16]
         page = self.browser.new_page()
         self.turn.callback(page.close)
+        if os.environ.get("AEROCUB_RTM_LOG"):
+            page.on("console", lambda message: print(message.text[:300], flush=True))
         page.route("http://localhost/aerocub", lambda route: route.fulfill(
             content_type="text/html", body="<!doctype html><title>Aerocub voice</title>"))
         page.goto("http://localhost/aerocub")
@@ -52,7 +60,9 @@ class AgoraVoice:
         page.evaluate("args => joinVoice(args)", {
             "appId": self.app_id, "token": token, "channel": channel, "uid": USER, "agentUid": AGENT,
         })
-        self.start_session(channel)
+        self.asked = describe(self.state)
+        self.prepared = None
+        self.start_session(channel, self.asked)
         page.wait_for_function("uid => petVoice.rtc.remoteUsers.some(u => u.uid === uid)",
                                arg=AGENT, timeout=15000)
         self.page = page
@@ -60,7 +70,7 @@ class AgoraVoice:
         self.renew_at = time.monotonic() + 140
         print("Agora voice ready (live RTC + Signaling).", flush=True)
 
-    def start_session(self, channel):
+    def start_session(self, channel, words):
         if self.studio == "classic":
             client = Agora(area=Area.AP, app_id=self.app_id, app_certificate=self.certificate)
             agent = Agent(client=client).with_advanced_features({"enable_rtm": True})
@@ -71,13 +81,23 @@ class AgoraVoice:
             self.turn.callback(session.stop)
             return
         agent_token = generate_convo_ai_token(self.app_id, self.certificate, channel, AGENT, token_expire=300)
-        started = self.session_request("", agent_token, {
+        body = {
             "agent_id": self.agent_id,
             "transport": {"type": "rtc", "channel": channel, "token": agent_token,
                           "uid": str(AGENT), "subscribe_uids": [str(USER)]},
             "lifecycle": {"idle_timeout_ms": 20000, "max_duration_ms": 180000},
             "data_policy": {"retention": "none"},
-        })
+        }
+        started = None
+        if words:
+            # Fills {{hunger}} etc. in the saved agent's instructions; agents without those variables reject it.
+            try:
+                started = self.session_request("", agent_token, {**body, "values": words})
+                self.prepared = words
+            except RuntimeError as error:
+                print(f"Agent has no pet variables, AI replies off: {error}", flush=True)
+        if started is None:
+            started = self.session_request("", agent_token, body)
         self.turn.callback(self.session_request, "/" + started["agent_session_id"] + "/stop", agent_token)
 
     def play(self, pcm, *, first):
@@ -85,6 +105,18 @@ class AgoraVoice:
             self.prepare()
         self.used = True
         self.page.evaluate("clip => playBoardAudio(clip)", base64.b64encode(pcm).decode("ascii"))
+
+    def agent_reply(self):
+        """The agent's final words for this push, only if its prompt held the pet's current state."""
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        if not self.prepared or describe(self.state) != self.prepared:
+            return None
+        try:
+            result = self.page.wait_for_function("() => petVoice.agentText", timeout=6000)
+        except BrowserTimeout:
+            return None
+        return result.json_value()
 
     def final_transcript(self):
         from playwright.sync_api import TimeoutError as BrowserTimeout
