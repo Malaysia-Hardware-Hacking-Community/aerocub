@@ -15,6 +15,16 @@ typedef enum {
     PET_SFX_WAVE,
     PET_SFX_REPLY,
     PET_SFX_ERROR,
+    PET_SFX_STARTUP,
+    PET_SFX_TAP,
+    PET_SFX_MENU_OPEN,
+    PET_SFX_MENU_CLOSE,
+    PET_SFX_CONFIRM,
+    PET_SFX_RIPPLE,
+    PET_SFX_YAWN,
+    PET_SFX_THROW,
+    PET_SFX_CRUNCH,
+    PET_SFX_ASTONISHED,  // recorded clip, assets/astonished.pcm
     PET_SFX_COUNT,
 } pet_sfx_t;
 

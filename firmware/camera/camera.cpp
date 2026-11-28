@@ -4,10 +4,13 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <list>
 #include <utility>
 #include "bsp/esp_mosaico.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "hand_detect.hpp"
 #include "human_face_detect.hpp"
 #include "mosaico_module_camera.h"
 
@@ -16,6 +19,7 @@ constexpr unsigned side = 192;
 constexpr unsigned image_bytes = side * side * sizeof(uint16_t);
 const char *const tag = "pet_camera";
 void (*report)(bool);
+void (*report_wave)(void);
 lv_obj_t *overlay, *image, *caption;
 lv_image_dsc_t picture{};
 const char *status = "Starting camera";
@@ -50,6 +54,43 @@ bool faces_camera(const dl::detect::result_t &face)
     const int nose_offset = abs(2 * points[2].second - points[0].second - points[1].second);
     return span >= 8 && (points[1].first - points[0].first) * 2 < span &&
            nose_offset * 2 <= span && points[2].first > points[1].first;
+}
+
+// Counts left-right reversals of the strongest hand box; one full swing back counts as a wave.
+bool hand_waved(int64_t ms, const std::list<dl::detect::result_t> &hands)
+{
+    constexpr int swing = 18;  // pixels of the 192 px crop
+    constexpr int64_t lost_ms = 400, leg_ms = 900;
+    static int peak, direction;
+    static int64_t seen, turned;
+    if (hands.empty()) return false;
+    const auto &hand = *std::max_element(hands.begin(), hands.end(),
+                                         [](const auto &a, const auto &b) { return a.score < b.score; });
+    const int x = (hand.box[0] + hand.box[2]) / 2;
+    if (ms - seen > lost_ms || ms - turned > leg_ms) {
+        direction = 0;
+        peak = x;
+        turned = ms;
+    }
+    seen = ms;
+    if (direction == 0) {
+        if (abs(x - peak) >= swing) {
+            direction = x > peak ? 1 : -1;
+            peak = x;
+            turned = ms;
+        }
+        return false;
+    }
+    if ((x - peak) * direction > 0) {
+        peak = x;
+        return false;
+    }
+    if ((peak - x) * direction < swing) return false;
+    ESP_LOGI(tag, "Hand turned at x=%d (score %.2f)", peak, hand.score);
+    direction = -direction;
+    peak = x;
+    turned = ms;
+    return true;
 }
 
 uint8_t clamp_channel(int value) { return std::clamp(value >> 8, 0, 255); }
@@ -93,37 +134,75 @@ void camera_worker(void *)
         return;
     }
     HumanFaceDetect detector(HumanFaceDetect::MSRMNP_S8_V1, false);
+    HandDetect hand_detector(HandDetect::ESPDET_PICO_224_224_HAND, false);
+    ESP_LOGI(tag, "Detectors loaded; internal heap free %u", unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    int64_t hand_seen = -10000;
+    unsigned frames = 0;
     dl::image::img_t input{.data = pixels, .width = side, .height = side, .pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE};
     for (;;) {
+        // Same bring-up and recovery flow as the BSP camera_lcd_preview example.
         mosaico_camera_handle_t camera = nullptr;
         esp_err_t err = mosaico_camera_new(&config, &camera);
         if (err == ESP_OK) err = mosaico_camera_open(camera);
-        // A software restart leaves the sensor silent until it is power cycled; PWDN sleep/wake resets it.
-        if (err == ESP_OK) err = mosaico_camera_set_power_down(camera, true);
-        if (err == ESP_OK) vTaskDelay(pdMS_TO_TICKS(100));
-        if (err == ESP_OK) err = mosaico_camera_set_power_down(camera, false);
         if (err == ESP_OK) err = mosaico_camera_start_stream(camera);
-        bool first = true;
+        if (err == ESP_OK) ESP_LOGI(tag, "Camera stream started");
+        unsigned failures = 0;
+        bool restarted = false, first = true;
         while (err == ESP_OK) {
             mosaico_camera_frame_t frame{};
-            err = mosaico_camera_get_frame(camera, &frame);
-            if (err != ESP_OK) break;
+            const esp_err_t got = mosaico_camera_get_frame(camera, &frame);
+            if (got == ESP_ERR_INVALID_SIZE) continue;  // dropped frame, already recycled
+            if (got != ESP_OK) {
+                ESP_LOGW(tag, "Capture failed (%u/3): %s", failures + 1, esp_err_to_name(got));
+                if (++failures < 3) continue;
+                if (restarted) {
+                    err = got;
+                    break;
+                }
+                err = mosaico_camera_restart(camera);
+                ESP_LOGI(tag, "Camera stream restarted: %s", esp_err_to_name(err));
+                restarted = true;
+                failures = 0;
+                continue;
+            }
+            failures = 0;
+            restarted = false;
             const bool valid = convert(frame, pixels);
             err = mosaico_camera_return_frame(camera, &frame);
-            if (err != ESP_OK) break;
-            if (!valid) continue;
-            if (first) ESP_LOGI(tag, "Live camera frames received");
+            if (err != ESP_OK || !valid) continue;
+            if (first) ESP_LOGI(tag, "First camera frame %ux%u", unsigned(frame.width), unsigned(frame.height));
             first = false;
-            const auto &faces = detector.run(input);
-            const bool facing = std::any_of(faces.begin(), faces.end(), faces_camera);
+            const int64_t start = esp_timer_get_time();
+            const auto &hands = hand_detector.run(input);
+            const int64_t hand_done = esp_timer_get_time(), ms = hand_done / 1000;
+            if (!hands.empty()) hand_seen = ms;
+            const bool waved = hand_waved(ms, hands);
+            if (waved) {
+                ESP_LOGI(tag, "Hand wave");
+                report_wave();
+            }
+            // Skip face inference while a hand is in view so the wave tracker keeps its frame rate.
+            bool facing = false;
+            if (ms - hand_seen > 400) {
+                const auto &faces = detector.run(input);
+                facing = std::any_of(faces.begin(), faces.end(), faces_camera);
+            }
             report(facing);
-            show_frame(pixels, facing ? "I see you!" : "Look toward the camera");
+            if (++frames % 100 == 0) {
+                ESP_LOGI(tag, "hand %lld ms, face %lld ms", (hand_done - start) / 1000,
+                         (esp_timer_get_time() - hand_done) / 1000);
+            }
+            show_frame(pixels, waved || ms - hand_seen <= 400 ? "I see your hand!" : facing ? "I see you!" : "Look toward the camera");
             vTaskDelay(pdMS_TO_TICKS(45));
         }
-        if (camera) mosaico_camera_del(camera);
         report(false);
         show_frame(nullptr, "Camera unavailable");
         ESP_LOGW(tag, "Camera stopped (%s); retrying", esp_err_to_name(err));
+        if (camera) {
+            mosaico_camera_stop_stream(camera);
+            mosaico_camera_close(camera);
+            mosaico_camera_del(camera);
+        }
         vTaskDelay(pdMS_TO_TICKS(2500));
     }
 }
@@ -140,10 +219,12 @@ void toggle(lv_event_t *)
 }
 }
 
-extern "C" void pet_camera_start(void (*report_face)(bool))
+extern "C" void pet_camera_start(void (*report_face)(bool), void (*report_hand_wave)(void))
 {
     report = report_face;
-    if (xTaskCreate(camera_worker, "pet_camera", 8192, nullptr, 3, nullptr) != pdPASS)
+    report_wave = report_hand_wave;
+    // Core 1 runs the PIE SIMD the detectors use.
+    if (xTaskCreatePinnedToCore(camera_worker, "pet_camera", 12288, nullptr, 3, nullptr, 1) != pdPASS)
         show_frame(nullptr, "Camera task unavailable");
 }
 

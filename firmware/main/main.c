@@ -280,6 +280,7 @@ static struct {
     lv_point_t position, from, target, home, curve;
     uint32_t roll_start, roll_ms;
     int spin, drawn_spin, radius, bounce_peak;
+    bool bounced;
     ball_phase_t phase;
 } play = { .drawn_spin = 360 };
 
@@ -582,6 +583,7 @@ static void roll_ball(lv_point_t target, ball_phase_t phase, uint32_t now)
     play.bounce_peak = (phase == BALL_OUTBOUND ? 26 : 21) + (int)((toss >> 8) % 11);
     play.roll_ms = 240 + 3 * distance;
     play.phase = phase;
+    play.bounced = false;
     if (phase == BALL_OUTBOUND) {
         lv_timer_ready(motion_timer);
     }
@@ -596,6 +598,7 @@ static void send_ball(int tap_offset, uint32_t now)
     const lv_point_t target = {play.home.x + side * distance, play.home.y - depth};
     roll_ball(enclosure_ground(current_enclosure(), target), BALL_OUTBOUND, now);
     show_thought("I can catch it!", now);
+    pet_sfx_play(PET_SFX_THROW);
 }
 
 static void advance_ball(uint32_t now)
@@ -609,6 +612,11 @@ static void advance_ball(uint32_t now)
         return;
     }
     const uint32_t elapsed = LV_MIN(age - hold, play.roll_ms);
+    // beach_ball_motion lands the first, biggest bounce at half the roll time.
+    if (!play.bounced && elapsed >= play.roll_ms / 2) {
+        play.bounced = true;
+        pet_sfx_play(PET_SFX_PLAY_BOUNCE);
+    }
     const int phase = elapsed * PROGRESS_MAX / play.roll_ms;
     const int remaining = PROGRESS_MAX - phase;
     const int progress = PROGRESS_MAX - remaining * remaining / PROGRESS_MAX;
@@ -698,6 +706,9 @@ static void settle(uint32_t now, bool tired)
                           care.cleanliness <= 45 ? "A rinse would feel good." :
                           current_enclosure()->rest_thought;
     show_thought(thought, now);
+    if (tired) {
+        pet_sfx_play(PET_SFX_YAWN);
+    }
     ESP_LOGI(TAG, "rest: sitting %d,%d", (int)pet.position.x, (int)pet.position.y);
 }
 
@@ -755,6 +766,7 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
         if (care.action == CARE_FEED) {
             care.started = now;
             pet.pause_ms = CARE_MS + 450;
+            pet_sfx_play(PET_SFX_CRUNCH);
         }
         if (pet.exploring && --pet.walks_until_sit == 0) {
             settle(now, pet.energy <= 24);
@@ -1160,6 +1172,14 @@ static void wander(lv_timer_t *timer)
     }
 #endif
     advance_needs(now);
+    // Starts true so a pet that boots already full stays quiet until it earns it again.
+    static bool all_full = true;
+    const bool full = care.hunger == 0 && care.happiness >= 100 && care.cleanliness >= 100;
+    if (full && !all_full) {
+        show_thought("I feel amazing!", now);
+        pet_sfx_play(PET_SFX_ASTONISHED);
+    }
+    all_full = full;
     static uint32_t snapshot_at;
     if (now - snapshot_at >= 1000) {
         // The relay forwards this with each question so the agent's LLM can answer from the pet's live state.
@@ -1319,7 +1339,6 @@ static void habitat_tapped(lv_event_t *event)
             }
             ESP_LOGI(TAG, "play: tap %d,%d", (int)point.x, (int)point.y);
             send_ball(dx, now);
-            pet_sfx_play(PET_SFX_PLAY_BOUNCE);
         }
         return;
     }
@@ -1350,6 +1369,7 @@ static void habitat_tapped(lv_event_t *event)
     pet.tap_at = now;
     pet.tapped = !dash;
     set_destination(point, dash ? "dash" : "guided", dash, false);
+    pet_sfx_play(PET_SFX_RIPPLE);
     lv_timer_ready(motion_timer);
 }
 
@@ -1540,6 +1560,7 @@ static void show_customize_options(void)
 static void choose_customize_part(lv_event_t *event)
 {
     editor.part = (blob_part_t)(uintptr_t)lv_event_get_user_data(event);
+    pet_sfx_play(PET_SFX_TAP);
     show_customize_options();
 }
 
@@ -1554,6 +1575,7 @@ static void choose_customize_option(lv_event_t *event)
         uint8_t *value = tint ? &editor.draft.tint[editor.part] : &editor.draft.choice[editor.part];
         *value = option;
     }
+    pet_sfx_play(PET_SFX_TAP);
     show_customize_options();
     draw_customize_preview();
 }
@@ -1562,6 +1584,7 @@ static void choose_customize_mode(lv_event_t *event)
 {
     if (editor.part != BLOB_PART_COLOR) {
         editor.mode = (editor_mode_t)(uintptr_t)lv_event_get_user_data(event);
+        pet_sfx_play(PET_SFX_TAP);
         show_customize_options();
     }
 }
@@ -1586,6 +1609,7 @@ static void drag_customize_preview(lv_event_t *event)
 
 static void click_customize_turn(lv_event_t *event)
 {
+    pet_sfx_play(PET_SFX_TAP);
     turn_customize_preview((intptr_t)lv_event_get_user_data(event) ? 45 : -45);
 }
 
@@ -1608,6 +1632,7 @@ static void close_customize(bool apply)
     } else {
         ESP_LOGI(TAG, "customize: cancelled");
     }
+    pet_sfx_play(apply ? PET_SFX_CONFIRM : PET_SFX_MENU_CLOSE);
     pet.pose_drawn = false;
     draw_pet(pet.pose, pet.face);
     if (care.action == CARE_FEED) {
@@ -1622,6 +1647,7 @@ static void click_customize_done(lv_event_t *event)
     const bool apply = lv_event_get_user_data(event) != NULL;
     if (setup.page == SETUP_APPEARANCE) {
         setup.profile.appearance = editor.draft;
+        pet_sfx_play(PET_SFX_TAP);
         show_setup(apply ? SETUP_NAME : SETUP_KIND);
     } else {
         close_customize(apply);
@@ -1717,6 +1743,7 @@ static void open_customize(lv_event_t *event)
 {
     lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
     build_customize(lv_obj_get_screen(lv_event_get_target_obj(event)), false);
+    pet_sfx_play(PET_SFX_MENU_OPEN);
     ESP_LOGI(TAG, "customize: opened");
 }
 
@@ -1735,6 +1762,7 @@ static void toggle_care(lv_event_t *event)
         show_care_status();
     }
     lv_obj_set_flag(care.menu, LV_OBJ_FLAG_HIDDEN, !hidden);
+    pet_sfx_play(hidden ? PET_SFX_MENU_OPEN : PET_SFX_MENU_CLOSE);
     lv_timer_ready(refresh_timer);
 }
 
@@ -1777,7 +1805,6 @@ static void choose_care(lv_event_t *event)
         lv_obj_remove_flag(play.image, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
         send_ball(0, now);
-        pet_sfx_play(PET_SFX_PLAY_BOUNCE);
         return;
     }
 
@@ -1938,6 +1965,7 @@ static bool enter_enclosure(void)
 
 static void setup_navigate(lv_event_t *event)
 {
+    pet_sfx_play(PET_SFX_TAP);
     show_setup((setup_page_t)(uintptr_t)lv_event_get_user_data(event));
 }
 
@@ -1958,6 +1986,7 @@ static void choose_kind(lv_event_t *event)
         setup.profile.appearance.metal_parts = kind == PET_INORGANIC ? BLOB_METAL_MASK :
                                                kind == PET_HYBRID ? 1u << BLOB_PART_BODY : 0;
     }
+    pet_sfx_play(PET_SFX_TAP);
     show_setup(SETUP_APPEARANCE);
 }
 
@@ -2005,6 +2034,7 @@ static void name_key(lv_event_t *event)
         name[length] = key[1] ? ' ' : key[0];
         name[length + 1] = '\0';
     }
+    pet_sfx_play(PET_SFX_TAP);
     update_name();
 }
 
@@ -2024,6 +2054,7 @@ static void preview_home(unsigned index)
 
 static void choose_home(lv_event_t *event)
 {
+    pet_sfx_play(PET_SFX_TAP);
     preview_home((uintptr_t)lv_event_get_user_data(event));
 }
 
@@ -2295,6 +2326,12 @@ static void run_setup(lv_timer_t *timer)
         }
         const int age = lv_tick_elaps(setup.splash_start);
         if (age < SPLASH_MS) {
+            static bool chimed;
+            // The audio worker starts after this timer, so wait a moment before the startup chime.
+            if (!chimed && age >= 300) {
+                chimed = true;
+                pet_sfx_play(PET_SFX_STARTUP);
+            }
             animate_splash(age);
             return;
         }
@@ -2314,10 +2351,12 @@ static void run_setup(lv_timer_t *timer)
         const int saved = atomic_load(&setup.save);
         if (saved == SAVE_OK) {
             ESP_LOGI(TAG, "setup: profile saved");
+            pet_sfx_play(PET_SFX_CONFIRM);
             enter_enclosure();
         } else if (saved == SAVE_FAILED) {
             atomic_store(&setup.save, SAVE_IDLE);
             lv_label_set_text_static(setup.error, "Save failed. Try again.");
+            pet_sfx_play(PET_SFX_ERROR);
             lv_obj_remove_state(setup.next, LV_STATE_DISABLED);
             lv_obj_remove_state(setup.back, LV_STATE_DISABLED);
             for (unsigned i = 0; i < ENCLOSURE_COUNT; i++) {
@@ -2373,7 +2412,7 @@ void app_main(void)
     bsp_display_unlock();
 #if AEROCUB_CAMERA
     board_io_start(console_input);
-    pet_camera_start(aerocub_report_direct_gaze);
+    pet_camera_start(aerocub_report_direct_gaze, aerocub_report_hand_wave);
 #else
     board_io_start(STDOUT_FILENO);
 #endif
