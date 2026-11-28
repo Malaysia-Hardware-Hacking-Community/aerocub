@@ -461,6 +461,17 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 2.15.0
+  espressif/hand_detect:
+    component_hash: 9118a724be3b62c1107644d2a0b0d3cd902f983e7877174b119ed885faa6d985
+    dependencies:
+    - name: espressif/esp-dl
+      registry_url: https://components.espressif.com
+      require: private
+      version: ~3.3.14
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.2.1
   espressif/human_face_detect:
     component_hash: 78e59910d978521b75402062adb6496deb8f03b45581c39c748fa15000bf3e28
     dependencies:
@@ -645,10 +656,11 @@ direct_dependencies:
 - esp-mosaico-bsp
 - espressif/esp_new_jpeg
 - espressif/esp_tinyusb
+- espressif/hand_detect
 - espressif/human_face_detect
 - lvgl/lvgl
 - mosaico_module_camera
 - mosaico_module_mgr
-manifest_hash: 7735f3b8d1c7e8a2ac8dcccbf88e9a2a468849454721811728053f701a7da190
+manifest_hash: 0536df35ebd3438d7b2a0d1c1fe648d720b76c930c6b7f0d7b3cf511dc1a1ac1
 target: esp32s31
 version: 3.0.0

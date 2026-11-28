@@ -297,6 +297,20 @@ static void check_audio(int16_t *clip, int bytes)
             peak = level > peak ? level : peak;
         }
         ESP_LOGI(TAG, "audio: microphone peak %d", peak);
+        // shortcut: temporary diagnostic, remove once the mic clipping cause is known.
+        for (int w = 0; w < 10; ++w) {
+            int64_t sum = 0;
+            int wpeak = 0, clipped = 0;
+            const int per = AUDIO_SAMPLES / 10;
+            for (int i = w * per; i < (w + 1) * per; ++i) {
+                const int level = abs(clip[i]);
+                wpeak = level > wpeak ? level : wpeak;
+                clipped += level >= 32767;
+                sum += (int64_t)clip[i];
+            }
+            ESP_LOGI(TAG, "mic win%d peak=%d clipped=%d mean=%d L0=%d R0=%d", w, wpeak, clipped,
+                     (int)(sum / per), clip[w * per], clip[w * per + 1]);
+        }
     } else {
         ESP_LOGW(TAG, "Microphone check failed");
     }

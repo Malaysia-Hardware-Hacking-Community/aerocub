@@ -31,12 +31,18 @@ static const int16_t sine_q[65] = {
 };
 
 static const sfx_note_t sfx_happy[] = {
-    {  0,  95, 1047, 1109, 175, 56},
-    { 70, 135, 1319, 1397, 190, 72},
+    // Squeaky "hee-hee-hee" giggle when the pet is poked.
+    {  0,  60, 1175, 1760, 170, 64},
+    { 75,  60, 1319, 1976, 175, 72},
+    {150,  60, 1480, 2217, 180, 80},
+    {220, 120, 1760, 2349, 165, 96},
 };
 
 static const sfx_note_t sfx_curious[] = {
-    {  0, 155,  784,  988, 175, 48},
+    // Rising "boop?" with a tiny bubble squeak.
+    {  0,  70, 1047,  880, 165, 48},
+    { 80, 160,  784, 1568, 180, 72},
+    {230,  60, 2093, 2349, 110, 96},
 };
 
 static const sfx_note_t sfx_angry[] = {
@@ -52,8 +58,9 @@ static const sfx_note_t sfx_feed[] = {
 };
 
 static const sfx_note_t sfx_play_bounce[] = {
-    {  0,  65,  320,  740, 185, 32},
-    { 55,  80,  740,  560, 150, 48},
+    // Rubbery "boing" pitched high enough for the small speaker.
+    {  0,  70,  520, 1300, 245, 56},
+    { 55, 100, 1300,  880, 225, 72},
 };
 
 static const sfx_note_t sfx_play_return[] = {
@@ -94,6 +101,68 @@ static const sfx_note_t sfx_error[] = {
     {105, 105,  247,  220, 170, 16},
 };
 
+static const sfx_note_t sfx_startup[] = {
+    // Sunrise Cmaj9 glass arpeggio over a soft fifth pad.
+    {  0, 900,  262,  262,  90, 24},
+    {  0, 900,  392,  392,  70, 24},
+    { 40, 420,  523,  523, 150, 64},
+    {150, 420,  659,  659, 150, 72},
+    {260, 440,  784,  784, 155, 80},
+    {370, 460,  988,  988, 150, 88},
+    {480, 520, 1175, 1175, 155, 96},
+    {600, 400, 2349, 2349,  90, 112},
+};
+
+static const sfx_note_t sfx_tap[] = {
+    // Tiny water droplet for buttons and keys.
+    {  0,  45, 1400, 2100, 120, 40},
+};
+
+static const sfx_note_t sfx_menu_open[] = {
+    {  0,  90,  600, 1200, 150, 40},
+    { 70, 120, 1568, 1568, 120, 88},
+};
+
+static const sfx_note_t sfx_menu_close[] = {
+    {  0,  90, 1200,  600, 145, 40},
+    { 70, 120,  523,  523, 125, 56},
+};
+
+static const sfx_note_t sfx_confirm[] = {
+    // Bright glassy major-chord sparkle.
+    {  0, 300,  784,  784, 140, 72},
+    { 35, 300, 1319, 1319, 130, 80},
+    { 70, 330, 1568, 1568, 130, 88},
+    {150, 260, 2093, 2093, 100, 112},
+};
+
+static const sfx_note_t sfx_ripple[] = {
+    // Pond plip with a faint echo when tapping the floor.
+    {  0,  70,  900,  420, 150, 32},
+    { 90, 110, 1760, 1680,  80, 64},
+};
+
+static const sfx_note_t sfx_yawn[] = {
+    {  0, 320,  587,  392, 140, 16},
+    {300, 320,  440,  330, 120, 16},
+};
+
+static const sfx_note_t sfx_throw[] = {
+    // Airy whoosh up and away with a glint as the ball leaves.
+    {  0, 120,  880, 1760, 250, 64},
+    { 70, 140, 1568, 2349, 235, 100},
+};
+
+static const sfx_note_t sfx_crunch[] = {
+    // Three chomps: a sharp crack then a crumbly tail, all noise bursts (f0 = 0).
+    {  0,  35, 0, 7000, 210, 0},
+    { 35,  70, 0, 2600, 150, 0},
+    {270,  30, 0, 6000, 200, 0},
+    {300,  80, 0, 2200, 145, 0},
+    {540,  35, 0, 7500, 210, 0},
+    {575,  95, 0, 2400, 140, 0},
+};
+
 #define SFX_CLIP(arr) { (arr), (uint8_t)(sizeof(arr) / sizeof((arr)[0])) }
 
 static const sfx_clip_t clips[PET_SFX_COUNT] = {
@@ -109,6 +178,15 @@ static const sfx_clip_t clips[PET_SFX_COUNT] = {
     [PET_SFX_WAVE]        = SFX_CLIP(sfx_wave),
     [PET_SFX_REPLY]       = SFX_CLIP(sfx_reply),
     [PET_SFX_ERROR]       = SFX_CLIP(sfx_error),
+    [PET_SFX_STARTUP]     = SFX_CLIP(sfx_startup),
+    [PET_SFX_TAP]         = SFX_CLIP(sfx_tap),
+    [PET_SFX_MENU_OPEN]   = SFX_CLIP(sfx_menu_open),
+    [PET_SFX_MENU_CLOSE]  = SFX_CLIP(sfx_menu_close),
+    [PET_SFX_CONFIRM]     = SFX_CLIP(sfx_confirm),
+    [PET_SFX_RIPPLE]      = SFX_CLIP(sfx_ripple),
+    [PET_SFX_YAWN]        = SFX_CLIP(sfx_yawn),
+    [PET_SFX_THROW]       = SFX_CLIP(sfx_throw),
+    [PET_SFX_CRUNCH]      = SFX_CLIP(sfx_crunch),
 };
 
 static int32_t sin_u16(uint16_t angle)
@@ -129,8 +207,41 @@ static int32_t sin_u16(uint16_t angle)
     return (quad & 2U) ? -val : val;
 }
 
+// 24 kHz mono s16le, converted from lex_astonishing.ogg with ffmpeg.
+enum { RECORDED_RATE = 24000 };
+// Embedded files are byte aligned, so samples are read a byte at a time.
+extern const uint8_t astonished_start[] asm("_binary_astonished_pcm_start");
+extern const uint8_t astonished_end[] asm("_binary_astonished_pcm_end");
+
+static int32_t recorded_sample(uint64_t i)
+{
+    return (int16_t)(astonished_start[2 * i] | astonished_start[2 * i + 1] << 8);
+}
+
+static void render_recorded(int16_t *pcm, unsigned start_frame, unsigned frames, unsigned sample_rate,
+                            unsigned channels)
+{
+    const uint64_t count = (uint64_t)(astonished_end - astonished_start) / 2;
+    for (unsigned f = 0; f < frames; ++f) {
+        // Linear interpolation from the clip rate to the output rate, in 16.16 fixed point.
+        const uint64_t pos = ((uint64_t)(start_frame + f) * RECORDED_RATE << 16) / sample_rate;
+        const uint64_t i = pos >> 16;
+        if (i + 1 >= count) {
+            break;
+        }
+        const int32_t a = recorded_sample(i), b = recorded_sample(i + 1);
+        const int16_t val = (int16_t)(a + (((b - a) * (int32_t)(pos & 0xFFFFU)) >> 16));
+        for (unsigned c = 0; c < channels; ++c) {
+            pcm[(size_t)f * channels + c] = val;
+        }
+    }
+}
+
 unsigned pet_sfx_duration_ms(pet_sfx_t sfx)
 {
+    if (sfx == PET_SFX_ASTONISHED) {
+        return (unsigned)((astonished_end - astonished_start) / 2 * 1000 / RECORDED_RATE);
+    }
     if ((unsigned)sfx >= PET_SFX_COUNT || !clips[sfx].count) {
         return 0;
     }
@@ -151,6 +262,10 @@ void pet_sfx_render(pet_sfx_t sfx, int16_t *pcm, unsigned start_frame, unsigned 
         return;
     }
     memset(pcm, 0, (size_t)frames * channels * sizeof(*pcm));
+    if (sfx == PET_SFX_ASTONISHED) {
+        render_recorded(pcm, start_frame, frames, sample_rate, channels);
+        return;
+    }
     if ((unsigned)sfx >= PET_SFX_COUNT || !clips[sfx].count) {
         return;
     }
@@ -197,11 +312,22 @@ void pet_sfx_render(pet_sfx_t sfx, int16_t *pcm, unsigned start_frame, unsigned 
                 const int32_t q = (int32_t)(((n_dur - t) * 256U) / decay_len);
                 env = (q * q) >> 8;
             }
-            const uint16_t ang = (uint16_t)(phase >> 16);
-            const int32_t s1 = sin_u16(ang);
-            const int32_t s2 = sin_u16((uint16_t)(ang * 2U));
-            const int32_t sh_env = (env * env) >> 8;
-            const int32_t sig = ((s1 * env) + (((s2 * (int32_t)n->shimmer) >> 7) * sh_env)) >> 8;
+            int32_t sig;
+            if (!n->f0_hz) {
+                // f0 = 0: white noise held at f1_hz steps, a stateless hash so chunks match.
+                uint32_t x = (uint32_t)((uint64_t)t * n->f1_hz / sample_rate) * 2654435761U ^
+                             (i + 1U) * 0x9E3779B9U;
+                x ^= x >> 15;
+                x *= 0x2C1B3C6DU;
+                x ^= x >> 12;
+                sig = ((int32_t)(int16_t)(x >> 16) * env) >> 8;
+            } else {
+                const uint16_t ang = (uint16_t)(phase >> 16);
+                const int32_t s1 = sin_u16(ang);
+                const int32_t s2 = sin_u16((uint16_t)(ang * 2U));
+                const int32_t sh_env = (env * env) >> 8;
+                sig = ((s1 * env) + (((s2 * (int32_t)n->shimmer) >> 7) * sh_env)) >> 8;
+            }
             const int32_t val = (sig * (int32_t)n->gain) >> 9;
 
             int16_t *slot = pcm + (size_t)(f - start_frame) * channels;
