@@ -179,6 +179,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     transport = parser.add_mutually_exclusive_group(required=True)
     transport.add_argument("--serial", metavar="PORT", help="USB console device of the board")
+    transport.add_argument("--tcp", metavar="HOST", help="board IP on Wi-Fi (relay port 3333)")
     transport.add_argument("--emulator", metavar="PORT", type=int, help="localhost esp32sim web port")
     parser.add_argument("--agora", nargs="?", const="preview", choices=("preview", "classic"),
                         help="use the saved agent in the selected Agora Studio (default: preview)")
@@ -194,7 +195,24 @@ def main():
 
 
 def run_transport(args, cloud):
-    if args.serial:
+    if args.tcp:
+        import socket
+
+        with socket.create_connection((args.tcp, 3333), timeout=5) as sock:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.settimeout(0.1)
+
+            def receive():
+                try:
+                    data = sock.recv(4096)
+                except TimeoutError:
+                    return ""
+                if not data:
+                    raise ConnectionError("board closed the relay connection")
+                return data.decode("ascii", "replace")
+
+            serve(lambda data: sock.sendall(data.encode("ascii")), receive, cloud)
+    elif args.serial:
         from serial import Serial
 
         with Serial(baudrate=115200, timeout=0.1, write_timeout=1) as port:
