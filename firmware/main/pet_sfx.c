@@ -163,6 +163,12 @@ static const sfx_note_t sfx_crunch[] = {
     {575,  95, 0, 2400, 140, 0},
 };
 
+static const sfx_note_t sfx_record[] = {
+    // Rising glass bubble "bloop" that tells the owner the pet is listening.
+    {  0,  60,  660, 1046, 200, 48},
+    { 45, 120, 1318, 1760, 175, 96},
+};
+
 #define SFX_CLIP(arr) { (arr), (uint8_t)(sizeof(arr) / sizeof((arr)[0])) }
 
 static const sfx_clip_t clips[PET_SFX_COUNT] = {
@@ -187,6 +193,7 @@ static const sfx_clip_t clips[PET_SFX_COUNT] = {
     [PET_SFX_YAWN]        = SFX_CLIP(sfx_yawn),
     [PET_SFX_THROW]       = SFX_CLIP(sfx_throw),
     [PET_SFX_CRUNCH]      = SFX_CLIP(sfx_crunch),
+    [PET_SFX_RECORD]      = SFX_CLIP(sfx_record),
 };
 
 static int32_t sin_u16(uint16_t angle)

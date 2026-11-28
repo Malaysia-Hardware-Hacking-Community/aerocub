@@ -25,6 +25,7 @@ typedef enum {
     PET_SFX_THROW,
     PET_SFX_CRUNCH,
     PET_SFX_ASTONISHED,  // recorded clip, assets/astonished.pcm
+    PET_SFX_RECORD,      // AI button press: voice capture starts
     PET_SFX_COUNT,
 } pet_sfx_t;
 

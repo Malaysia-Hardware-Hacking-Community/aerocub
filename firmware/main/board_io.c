@@ -343,11 +343,12 @@ static void check_audio(int16_t *clip, int bytes)
     }
 }
 
-static void play_sfx(pet_sfx_t sfx)
+// A cue plays while the AI button is held, so it skips the voice-capture guards.
+static void play_sfx(pet_sfx_t sfx, bool cue)
 {
     const unsigned duration_ms = pet_sfx_duration_ms(sfx);
-    if (!duration_ms || atomic_load(&ai_held) || atomic_load(&audio_busy) ||
-        atomic_load(&waiting_turn)) {
+    if (!duration_ms || (!cue && (atomic_load(&ai_held) || atomic_load(&audio_busy) ||
+                                  atomic_load(&waiting_turn)))) {
         return;
     }
     enum {
@@ -375,7 +376,7 @@ static void play_sfx(pet_sfx_t sfx)
             (unsigned)((uint64_t)duration_ms * BSP_AUDIO_DEFAULT_SAMPLE_RATE / 1000U);
         bool aborted = false;
         for (unsigned pos = 0; pos < total_frames; pos += SFX_CHUNK_FRAMES) {
-            if (atomic_load(&ai_held) || atomic_load(&audio_busy)) {
+            if (!cue && (atomic_load(&ai_held) || atomic_load(&audio_busy))) {
                 aborted = true;
                 break;
             }
@@ -419,7 +420,7 @@ static void audio_worker(void *context)
         if (!atomic_load(&audio_busy)) {
             const pet_sfx_t sfx = (pet_sfx_t)atomic_exchange(&pending_sfx, PET_SFX_NONE);
             if (sfx != PET_SFX_NONE) {
-                play_sfx(sfx);
+                play_sfx(sfx, false);
             }
             const TickType_t now = xTaskGetTickCount();
             if ((!notified || now - last_snapshot >= pdMS_TO_TICKS(2000)) &&
@@ -442,6 +443,9 @@ static void audio_worker(void *context)
             }
             ulTaskNotifyTake(pdTRUE, 0);
         }
+#if !CONFIG_AEROCUB_SIMULATOR
+        play_sfx(PET_SFX_RECORD, true);
+#endif
         int samples = use_relay ? VOICE_CAPTURE_SAMPLES : AUDIO_SAMPLES;
 #if AEROCUB_LOCAL_VOICE
         if (!use_relay && local_samples) {
