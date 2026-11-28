@@ -10,7 +10,7 @@ enum {
     BOARD_VOICE_ERROR = 16,
 };
 
-void board_io_start(void);
+void board_io_start(int output_fd);
 unsigned board_io_take_presses(void);
 char board_voice_input(char byte);
 bool board_voice_timed_out(void);

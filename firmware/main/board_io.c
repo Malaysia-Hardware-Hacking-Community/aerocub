@@ -39,6 +39,7 @@ static atomic_uint presses;
 static atomic_bool ai_held, audio_busy;
 static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
+static int voice_output;
 static portMUX_TYPE snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
 static char snapshot[VOICE_SNAPSHOT_MAX];
 static char voice_text[96];
@@ -145,18 +146,38 @@ bool board_voice_timed_out(void)
 
 static bool voice_write(const char *data, size_t length)
 {
-    return write(STDOUT_FILENO, data, length) == (ssize_t)length;
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(80);
+    while (length && voice_output >= 0) {
+        const ssize_t count = write(voice_output, data, length);
+        if (count < 0) return false;
+        data += count;
+        length -= count;
+        if (length) {
+            if (!before_deadline(deadline)) return false;
+            vTaskDelay(1);
+        }
+    }
+    return length == 0;
 }
 
-static esp_codec_dev_handle_t open_voice_mic(void)
+static esp_codec_dev_handle_t open_mic(int sample_rate)
 {
     esp_codec_dev_sample_info_t format = {
-        .sample_rate = VOICE_SAMPLE_RATE,
+        .sample_rate = sample_rate,
         .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
         .channel = BSP_AUDIO_DEFAULT_CHANNELS,
     };
     esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
-    return mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK ? mic : NULL;
+    if (!mic || esp_codec_dev_open(mic, &format) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "Failed to open microphone at %d Hz", sample_rate);
+        return NULL;
+    }
+    if (esp_codec_dev_set_in_gain(mic, 30.0f) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "Failed to set microphone gain");
+        esp_codec_dev_close(mic);
+        return NULL;
+    }
+    return mic;
 }
 
 static inline int16_t voice_sample(const int16_t *frame)
@@ -171,7 +192,7 @@ static bool capture_voice(int16_t *clip, char *packet)
     if (!++turn) {
         ++turn;
     }
-    esp_codec_dev_handle_t mic = open_voice_mic();
+    esp_codec_dev_handle_t mic = open_mic(VOICE_SAMPLE_RATE);
     if (!mic) {
         return false;
     }
@@ -219,7 +240,7 @@ static bool capture_voice(int16_t *clip, char *packet)
 #if AEROCUB_LOCAL_VOICE
 static char capture_local_voice(int16_t *clip, int samples)
 {
-    esp_codec_dev_handle_t mic = open_voice_mic();
+    esp_codec_dev_handle_t mic = open_mic(VOICE_SAMPLE_RATE);
     if (!mic) {
         return 0;
     }
@@ -260,9 +281,9 @@ static void check_audio(int16_t *clip, int bytes)
         .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
         .channel = BSP_AUDIO_DEFAULT_CHANNELS,
     };
-    esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
     esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
-    const bool recording = mic && esp_codec_dev_open(mic, &format) == ESP_CODEC_DEV_OK;
+    esp_codec_dev_handle_t mic = open_mic(format.sample_rate);
+    const bool recording = mic != NULL;
     const bool playback = speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK;
     if (playback) {
         esp_codec_dev_set_out_vol(speaker, 30);
@@ -404,8 +425,9 @@ static void ai_released(void *button, void *context)
     atomic_store(&ai_held, false);
 }
 
-void board_io_start(void)
+void board_io_start(int output_fd)
 {
+    voice_output = output_fd;
 #if AEROCUB_LOCAL_VOICE
     // ESP32-S31 executes ESP-SR's SIMD instructions on core 1.
     const BaseType_t started = xTaskCreatePinnedToCore(audio_worker, "aerocub_audio", 8192,

@@ -21,6 +21,13 @@
 #include "lvgl.h"
 #include "pet_profile.h"
 #include "render_math.h"
+#if AEROCUB_CAMERA
+#include "pet_camera.h"
+#endif
+#if !CONFIG_AEROCUB_SIMULATOR && CONFIG_BSP_CO5300_ENABLE_TE
+#include "driver/gpio.h"
+#include "freertos/semphr.h"
+#endif
 #include "sprite_format.h"
 #if AEROCUB_PET_LINK
 #include "pet_link.h"
@@ -60,6 +67,46 @@ static void simulator_refresh_done(lv_event_t *event)
 }
 #endif
 
+#if !CONFIG_AEROCUB_SIMULATOR && CONFIG_BSP_CO5300_ENABLE_TE
+static SemaphoreHandle_t panel_edge;
+static bool first_strip;
+
+static void IRAM_ATTR panel_te_isr(void *context)
+{
+    BaseType_t wake = pdFALSE;
+    xSemaphoreGiveFromISR(panel_edge, &wake);
+    if (wake) portYIELD_FROM_ISR();
+}
+
+static void sync_first_strip(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_RENDER_START) {
+        first_strip = true;
+    } else if (first_strip) {
+        first_strip = false;
+        xSemaphoreTake(panel_edge, 0);
+        // A disconnected TE line must never stall touch or voice.
+        xSemaphoreTake(panel_edge, pdMS_TO_TICKS(25));
+    }
+}
+
+static void enable_panel_sync(lv_display_t *display)
+{
+    const gpio_config_t pin = {
+        .pin_bit_mask = 1ULL << BSP_LCD_TE, .mode = GPIO_MODE_INPUT, .intr_type = GPIO_INTR_POSEDGE,
+    };
+    panel_edge = xSemaphoreCreateBinary();
+    esp_err_t err = gpio_install_isr_service(0);
+    if (panel_edge && (err == ESP_OK || err == ESP_ERR_INVALID_STATE) &&
+        gpio_config(&pin) == ESP_OK && gpio_isr_handler_add(BSP_LCD_TE, panel_te_isr, NULL) == ESP_OK) {
+        lv_display_add_event_cb(display, sync_first_strip, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(display, sync_first_strip, LV_EVENT_FLUSH_START, NULL);
+    } else {
+        ESP_LOGW("aerocub", "Panel frame synchronization unavailable");
+    }
+}
+#endif
+
 // The BSP rounds columns only; CO5300 also needs an even start row and row count, or odd-row strips land one line off.
 static void round_rows(lv_event_t *event)
 {
@@ -69,7 +116,7 @@ static void round_rows(lv_event_t *event)
 }
 
 static const char *TAG = "aerocub";
-static bool console_ready;
+static int console_input = -1;
 static lv_timer_t *motion_timer, *refresh_timer;
 static uint32_t motion_period;
 
@@ -1073,9 +1120,9 @@ static void wander(lv_timer_t *timer)
         react(BLOB_ANXIOUS, now);
         set_thought("I couldn't record that.", now, VOICE_THOUGHT_MS);
     }
-    if (console_ready) {
+    if (console_input >= 0) {
         char samples[16];
-        const int count = read(STDIN_FILENO, samples, sizeof(samples));
+        const int count = read(console_input, samples, sizeof(samples));
         for (int i = 0; i < count; i++) {
             const char intent = board_voice_input(samples[i]);
             if (intent) {
@@ -1853,6 +1900,11 @@ static bool enter_enclosure(void)
     make_bubble(screen);
     make_customize_button(screen);
     make_care_menu(screen);
+#if AEROCUB_CAMERA
+    lv_obj_t *camera_button = care_button(screen, "Camera", 104);
+    lv_obj_align(camera_button, LV_ALIGN_BOTTOM_RIGHT, -34, -36);
+    pet_camera_bind_preview(screen, camera_button);
+#endif
     start_enclosure(setup.profile.enclosure, image);
     board_io_take_presses();
     lv_timer_set_cb(motion_timer, wander);
@@ -2263,9 +2315,14 @@ static void run_setup(lv_timer_t *timer)
 
 void app_main(void)
 {
+#if AEROCUB_CAMERA
+    console_input = pet_usb_console_start();
+#else
+    if (fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) == 0) console_input = STDIN_FILENO;
+#endif
     setup.returning = pet_profile_load(&setup.profile);
     bsp_display_config_t config = BSP_DISPLAY_DEFAULT_CONFIG();
-    // shortcut: use partial flushes until the BSP can send a full frame within the SPI limit.
+    // The adapter’s full-frame TE mode exceeds the BSP SPI transfer limit. Sync the first strip instead.
     config.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
     config.buffer_height = 8;
     lv_display_t *display = bsp_display_start_with_config(&config);
@@ -2274,6 +2331,9 @@ void app_main(void)
         return;
     }
     lv_display_add_event_cb(display, round_rows, LV_EVENT_INVALIDATE_AREA, NULL);
+#if !CONFIG_AEROCUB_SIMULATOR && CONFIG_BSP_CO5300_ENABLE_TE
+    enable_panel_sync(display);
+#endif
 
 #if CONFIG_AEROCUB_SIMULATOR
     const esp_lv_adapter_draw_bitmap_callbacks_t callbacks = {
@@ -2282,8 +2342,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_lv_adapter_set_draw_bitmap_callbacks(display, &callbacks, NULL));
     lv_display_add_event_cb(display, simulator_refresh_done, LV_EVENT_REFR_READY, NULL);
 #endif
-    console_ready = fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) == 0;
-    if (!console_ready) {
+    if (console_input < 0) {
         ESP_LOGE(TAG, "Voice console unavailable");
     }
 
@@ -2298,7 +2357,12 @@ void app_main(void)
     motion_timer = lv_timer_create(run_setup, SPLASH_FRAME_MS, NULL);
     lv_timer_ready(motion_timer);
     bsp_display_unlock();
-    board_io_start();
+#if AEROCUB_CAMERA
+    board_io_start(console_input);
+    pet_camera_start(aerocub_report_direct_gaze);
+#else
+    board_io_start(STDOUT_FILENO);
+#endif
 #if AEROCUB_PET_LINK
     pet_link_start();
 #endif
