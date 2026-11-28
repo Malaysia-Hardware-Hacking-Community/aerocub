@@ -62,7 +62,8 @@ class AgoraVoice:
         })
         self.asked = describe(self.state)
         self.prepared = None
-        self.start_session(channel, self.asked)
+        # Before the board's first snapshot, send neutral values: agents may mark the variables required.
+        self.start_session(channel, self.asked or describe({"hunger": "0", "clean": "100", "happy": "100", "energy": "100"}))
         page.wait_for_function("uid => petVoice.rtc.remoteUsers.some(u => u.uid === uid)",
                                arg=AGENT, timeout=15000)
         self.page = page
