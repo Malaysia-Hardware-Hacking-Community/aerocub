@@ -356,7 +356,7 @@ static void play_sfx(pet_sfx_t sfx)
     };
     esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
     if (speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK) {
-        esp_codec_dev_set_out_vol(speaker, 45);
+        esp_codec_dev_set_out_vol(speaker, 85);
         const unsigned total_frames =
             (unsigned)((uint64_t)duration_ms * BSP_AUDIO_DEFAULT_SAMPLE_RATE / 1000U);
         bool aborted = false;

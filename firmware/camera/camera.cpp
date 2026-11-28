@@ -6,7 +6,6 @@
 #include <cstring>
 #include <utility>
 #include "bsp/esp_mosaico.h"
-#include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "human_face_detect.hpp"
@@ -59,15 +58,19 @@ bool convert(const mosaico_camera_frame_t &frame, uint16_t *pixels)
 {
     const size_t stride = frame.bytes_per_line ? frame.bytes_per_line : size_t(frame.width) * 2;
     const unsigned crop = std::min(frame.width, frame.height) & ~1U;
+    // DVP frames can arrive a few rows short; sample only the rows that were written.
+    const unsigned rows = stride ? std::min<size_t>(frame.height, frame.size / stride) : 0;
     if (!frame.data || frame.pixel_format != V4L2_PIX_FMT_UYVY || crop < side ||
-        stride < size_t(frame.width) * 2 || frame.height > frame.size / stride) return false;
-    if (esp_cache_msync(const_cast<void *>(frame.data), frame.size, ESP_CACHE_MSYNC_FLAG_DIR_M2C |
-                        ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED) != ESP_OK) return false;
+        stride < size_t(frame.width) * 2 || rows < frame.height / 2) {
+        ESP_LOGW(tag, "Frame rejected: %ux%u fmt=0x%08lx stride=%u size=%u", unsigned(frame.width),
+                 unsigned(frame.height), (unsigned long)frame.pixel_format, unsigned(stride), unsigned(frame.size));
+        return false;
+    }
     // Sample a centered, upright crop once for both LVGL and the face model.
     for (unsigned y = 0; y < side; ++y) {
         const unsigned sx = (frame.width - crop) / 2 + crop - 1 - y * crop / side;
         for (unsigned x = 0; x < side; ++x) {
-            const unsigned sy = (frame.height - crop) / 2 + x * crop / side;
+            const unsigned sy = std::min<unsigned>((frame.height - crop) / 2 + x * crop / side, rows - 1);
             const uint8_t *pair = static_cast<const uint8_t *>(frame.data) + sy * stride + (sx & ~1U) * 2;
             const int luma = 298 * (int(pair[1 + 2 * (sx & 1U)]) - 16);
             const int u = int(pair[0]) - 128, v = int(pair[2]) - 128;
@@ -83,7 +86,6 @@ bool convert(const mosaico_camera_frame_t &frame, uint16_t *pixels)
 void camera_worker(void *)
 {
     mosaico_camera_config_t config = MOSAICO_CAMERA_DEFAULT_CONFIG();
-    config.buffer_count = 1;
     auto *pixels = static_cast<uint16_t *>(heap_caps_malloc(image_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!pixels) {
         show_frame(nullptr, "Camera memory unavailable");
@@ -96,6 +98,10 @@ void camera_worker(void *)
         mosaico_camera_handle_t camera = nullptr;
         esp_err_t err = mosaico_camera_new(&config, &camera);
         if (err == ESP_OK) err = mosaico_camera_open(camera);
+        // A software restart leaves the sensor silent until it is power cycled; PWDN sleep/wake resets it.
+        if (err == ESP_OK) err = mosaico_camera_set_power_down(camera, true);
+        if (err == ESP_OK) vTaskDelay(pdMS_TO_TICKS(100));
+        if (err == ESP_OK) err = mosaico_camera_set_power_down(camera, false);
         if (err == ESP_OK) err = mosaico_camera_start_stream(camera);
         bool first = true;
         while (err == ESP_OK) {
@@ -104,7 +110,8 @@ void camera_worker(void *)
             if (err != ESP_OK) break;
             const bool valid = convert(frame, pixels);
             err = mosaico_camera_return_frame(camera, &frame);
-            if (!valid || err != ESP_OK) break;
+            if (err != ESP_OK) break;
+            if (!valid) continue;
             if (first) ESP_LOGI(tag, "Live camera frames received");
             first = false;
             const auto &faces = detector.run(input);
