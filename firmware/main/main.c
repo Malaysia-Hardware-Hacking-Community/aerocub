@@ -32,6 +32,7 @@
 #if AEROCUB_PET_LINK
 #include "pet_link.h"
 #endif
+#include "pet_sfx.h"
 
 #if CONFIG_AEROCUB_SIMULATOR
 #include "esp_heap_caps.h"
@@ -445,6 +446,7 @@ static void answer_voice(char intent, uint32_t now)
             break;
     }
     set_thought(reply, now, VOICE_THOUGHT_MS);
+    pet_sfx_play(intent == 'O' || intent == 'U' ? PET_SFX_ERROR : PET_SFX_REPLY);
 #if CONFIG_AEROCUB_SIMULATOR
     ESP_LOGI(TAG, "voice: reply %s", reply);
 #endif
@@ -747,6 +749,7 @@ static void walk_pose(blob_pose_t *pose, uint32_t now)
             care.cleanliness = LV_MAX(0, care.cleanliness - 15);
             change_happiness(12);
             roll_ball(play.home, BALL_RETURNING, now);
+            pet_sfx_play(PET_SFX_PLAY_RETURN);
             report_care("play");
         }
         if (care.action == CARE_FEED) {
@@ -1054,6 +1057,7 @@ static bool greet_neighbor(blob_pose_t *pose, uint32_t now, bool human_greeting)
     if (events & PET_LINK_JOINED) {
         change_happiness(6);
         thought = "A neighbor came to visit!";
+        pet_sfx_play(PET_SFX_WAVE);
         ESP_LOGI(TAG, "neighbor: joined");
     }
     if (events & PET_LINK_SENT) {
@@ -1062,6 +1066,7 @@ static bool greet_neighbor(blob_pose_t *pose, uint32_t now, bool human_greeting)
     }
     if (events & PET_LINK_RECEIVED) {
         thought = "My neighbor says hi!";
+        pet_sfx_play(PET_SFX_WAVE);
         ESP_LOGI(TAG, "neighbor: greeted");
     }
     if (thought && (pet.bubble_ms != VOICE_THOUGHT_MS || now - pet.bubble_start >= pet.bubble_ms)) {
@@ -1119,6 +1124,7 @@ static void wander(lv_timer_t *timer)
         pet.voice_active = false;
         react(BLOB_ANXIOUS, now);
         set_thought("I couldn't record that.", now, VOICE_THOUGHT_MS);
+        pet_sfx_play(PET_SFX_ERROR);
     }
     if (console_input >= 0) {
         char samples[16];
@@ -1175,6 +1181,7 @@ static void wander(lv_timer_t *timer)
         pet.travel_ms = 0;
         pet.resting = false;
         show_thought("Hi, I see you!", now);
+        pet_sfx_play(PET_SFX_WAVE);
     }
     bool neighbor_wave = false;
 #if AEROCUB_PET_LINK
@@ -1277,6 +1284,7 @@ static void pet_tapped(void)
         change_happiness(-8);
         react(BLOB_ANGRY, now);
         show_thought("Easy. I need a moment.", now);
+        pet_sfx_play(PET_SFX_ANGRY);
         ESP_LOGI(TAG, "touch: angry happiness=%d", care.happiness);
         return;
     }
@@ -1285,6 +1293,7 @@ static void pet_tapped(void)
     const char *thought = pet.energy <= 24 ? "I could use a rest." :
                           pet.happy ? "That made me happy!" : "I wonder what is over there.";
     show_thought(thought, now);
+    pet_sfx_play(pet.happy ? PET_SFX_HAPPY : PET_SFX_CURIOUS);
     ESP_LOGI(TAG, "touch: %s", pet.happy ? "happy" : "curious");
 }
 
@@ -1310,6 +1319,7 @@ static void habitat_tapped(lv_event_t *event)
             }
             ESP_LOGI(TAG, "play: tap %d,%d", (int)point.x, (int)point.y);
             send_ball(dx, now);
+            pet_sfx_play(PET_SFX_PLAY_BOUNCE);
         }
         return;
     }
@@ -1739,6 +1749,7 @@ static void choose_care(lv_event_t *event)
             change_happiness(-4);
             react(BLOB_SAD, now);
             show_thought("Aw, I was having fun.", now);
+            pet_sfx_play(PET_SFX_PLAY_STOP);
             lv_obj_add_flag(care.menu, LV_OBJ_FLAG_HIDDEN);
             return;
         }
@@ -1766,6 +1777,7 @@ static void choose_care(lv_event_t *event)
         lv_obj_remove_flag(play.image, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(care.prop_shadow, LV_OBJ_FLAG_HIDDEN);
         send_ball(0, now);
+        pet_sfx_play(PET_SFX_PLAY_BOUNCE);
         return;
     }
 
@@ -1782,12 +1794,14 @@ static void choose_care(lv_event_t *event)
         draw_dew(0, now);
         lv_obj_remove_flag(care.food, LV_OBJ_FLAG_HIDDEN);
         show_thought("A golden drop!", now);
+        pet_sfx_play(PET_SFX_FEED);
     } else {
         advance_needs(now);
         const bool dirty = care.cleanliness <= LOW_CLEANLINESS;
         care.cleanliness = 100;
         change_happiness(dirty ? 4 : 0);
         show_thought("Fresh and clean!", now);
+        pet_sfx_play(PET_SFX_CLEAN);
         report_care("clean");
     }
 }
