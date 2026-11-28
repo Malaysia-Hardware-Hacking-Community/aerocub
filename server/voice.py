@@ -132,12 +132,15 @@ class Relay:
             if words is not None:
                 intent = recognize_intent(words)
                 self.send(f"@R{self.turn}{intent}\n")
+                print(f"Heard: {words!r}", flush=True)
                 print(f"Voice intent {intent} ({packets} audio packets)", flush=True)
                 # The local topic reply is already on screen; the agent's own words replace it if they arrive.
                 reply = self.cloud.agent_reply() if self.cloud else None
                 if reply and board_text(reply):
                     self.send(f"@T{self.turn}{board_text(reply)}\n")
                     print(f"Agent reply: {board_text(reply)}", flush=True)
+                if self.cloud:
+                    self.cloud.finish_speaking()
             else:
                 print("No final transcript before timeout.", flush=True)
             self.turn = None
@@ -195,6 +198,8 @@ def main():
 
 
 def run_transport(args, cloud):
+    if cloud:
+        cloud.speaker_host = args.tcp
     if args.tcp:
         import socket
 

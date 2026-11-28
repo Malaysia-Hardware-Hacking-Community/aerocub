@@ -14,6 +14,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #if AEROCUB_LOCAL_VOICE
@@ -40,6 +41,8 @@ static atomic_uint presses, pending_sfx;
 static atomic_bool ai_held, audio_busy;
 static atomic_uint relay_until, waiting_turn, reply_until;
 static TaskHandle_t audio_task;
+// Sound effects and the agent reply stream share one speaker codec handle.
+static SemaphoreHandle_t speaker_lock;
 static int voice_output;
 static portMUX_TYPE snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
 static char snapshot[VOICE_SNAPSHOT_MAX];
@@ -369,6 +372,7 @@ static void play_sfx(pet_sfx_t sfx, bool cue)
         .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
         .channel = BSP_AUDIO_DEFAULT_CHANNELS,
     };
+    xSemaphoreTake(speaker_lock, portMAX_DELAY);
     esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
     if (speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK) {
         esp_codec_dev_set_out_vol(speaker, 85);
@@ -401,8 +405,91 @@ static void play_sfx(pet_sfx_t sfx, bool cue)
         }
         esp_codec_dev_close(speaker);
     }
+    xSemaphoreGive(speaker_lock);
     vTaskPrioritySet(NULL, prev_priority);
     heap_caps_free(chunk);
+}
+
+// Reads exactly size bytes unless the stream ends; returns the count read.
+static size_t read_full(int fd, uint8_t *dst, size_t size)
+{
+    size_t got = 0;
+    while (got < size) {
+        const ssize_t count = read(fd, dst + got, size - got);
+        if (count <= 0) {
+            break;
+        }
+        got += count;
+    }
+    return got;
+}
+
+void board_speaker_play(int fd)
+{
+    enum {
+        IN_RATE = 16000,
+        UP = BSP_AUDIO_DEFAULT_SAMPLE_RATE / IN_RATE,
+        IN_SAMPLES = IN_RATE / 50,            // 20 ms of mono 16 kHz input
+        PREBUFFER = IN_SAMPLES * 10,          // 200 ms absorbs Wi-Fi and relay polling jitter
+        OUT_SAMPLES = IN_SAMPLES * UP * BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    // The capture task owns the codec until the push finishes; give it a moment before giving up.
+    if (!speaker_lock) {
+        return;  // board_io_start has not run yet
+    }
+    int tries = 0;
+    while (atomic_exchange(&audio_busy, true)) {
+        if (++tries > 20) {
+            ESP_LOGW(TAG, "speaker stream dropped: audio busy");
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    int16_t *in = heap_caps_malloc(PREBUFFER * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *out = heap_caps_malloc(OUT_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // A playing sound effect sees audio_busy within one 20 ms chunk and releases the codec.
+    xSemaphoreTake(speaker_lock, portMAX_DELAY);
+    esp_codec_dev_sample_info_t format = {
+        .sample_rate = BSP_AUDIO_DEFAULT_SAMPLE_RATE,
+        .bits_per_sample = BSP_AUDIO_DEFAULT_BITS_PER_SAMPLE,
+        .channel = BSP_AUDIO_DEFAULT_CHANNELS,
+    };
+    esp_codec_dev_handle_t speaker = bsp_audio_codec_speaker_init();
+    if (in && out && speaker && esp_codec_dev_open(speaker, &format) == ESP_CODEC_DEV_OK) {
+        esp_codec_dev_set_out_vol(speaker, 85);
+        size_t have = read_full(fd, (uint8_t *)in, PREBUFFER * sizeof(int16_t)) / sizeof(int16_t);
+        size_t pos = 0;
+        unsigned chunks = 0;
+        while (pos < have) {
+            const size_t n = have - pos < IN_SAMPLES ? have - pos : IN_SAMPLES;
+            memset(out, 0, OUT_SAMPLES * sizeof(int16_t));
+            for (size_t i = 0; i < n * UP; ++i) {
+                for (int ch = 0; ch < BSP_AUDIO_DEFAULT_CHANNELS; ++ch) {
+                    out[i * BSP_AUDIO_DEFAULT_CHANNELS + ch] = in[pos + i / UP];
+                }
+            }
+            if (esp_codec_dev_write(speaker, out, OUT_SAMPLES * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
+                break;
+            }
+            ++chunks;
+            pos += n;
+            if (pos == have) {
+                have = read_full(fd, (uint8_t *)in, IN_SAMPLES * sizeof(int16_t)) / sizeof(int16_t);
+                pos = 0;
+            }
+        }
+        memset(out, 0, OUT_SAMPLES * sizeof(int16_t));
+        esp_codec_dev_write(speaker, out, OUT_SAMPLES * sizeof(int16_t));
+        vTaskDelay(pdMS_TO_TICKS(40));
+        esp_codec_dev_close(speaker);
+        ESP_LOGW(TAG, "speaker stream: %u ms", chunks * 20);
+    } else {
+        ESP_LOGW(TAG, "speaker stream unavailable");
+    }
+    xSemaphoreGive(speaker_lock);
+    heap_caps_free(in);
+    heap_caps_free(out);
+    atomic_store(&audio_busy, false);
 }
 
 static void audio_worker(void *context)
@@ -534,6 +621,7 @@ static void ai_released(void *button, void *context)
 void board_io_start(int output_fd)
 {
     voice_output = output_fd;
+    speaker_lock = xSemaphoreCreateMutex();
 #if AEROCUB_LOCAL_VOICE
     // ESP32-S31 executes ESP-SR's SIMD instructions on core 1.
     const BaseType_t started = xTaskCreatePinnedToCore(audio_worker, "aerocub_audio", 8192,

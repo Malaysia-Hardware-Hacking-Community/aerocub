@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "esp_iris.h"
+#include "board_io.h"
 #include "iris_ota_support.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +17,7 @@
 #include "nvs_flash.h"
 
 #define RELAY_PORT 3333
+#define SPEAKER_PORT 3334
 
 static const char *TAG = "relay";
 static volatile int relay_client = -1;
@@ -94,6 +96,31 @@ static void relay_listen(void *arg)
     }
 }
 
+// The relay streams the agent's spoken reply here as raw mono 16 kHz PCM, one connection per reply.
+static void speaker_listen(void *arg)
+{
+    const int server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    const int on = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(SPEAKER_PORT)};
+    if (server < 0 || bind(server, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(server, 1) != 0) {
+        ESP_LOGE(TAG, "speaker listener failed: %d", errno);
+        vTaskDelete(NULL);
+    }
+    for (;;) {
+        const int client = accept(server, NULL, NULL);
+        if (client < 0) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        // A stalled relay must not hold the speaker forever.
+        const struct timeval timeout = {.tv_sec = 2};
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        board_speaker_play(client);
+        close(client);
+    }
+}
+
 static ssize_t relay_read(int fd, void *dst, size_t size)
 {
     const int client = relay_client;
@@ -156,6 +183,7 @@ int pet_usb_console_start(void)
     }
     wifi_start();
     xTaskCreate(relay_listen, "relay_listen", 3072, NULL, 5, NULL);
+    xTaskCreate(speaker_listen, "speaker_listen", 4096, NULL, 4, NULL);
     return open("/dev/relay", O_RDWR);
 }
 
